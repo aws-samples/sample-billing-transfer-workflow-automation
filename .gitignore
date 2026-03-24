@@ -38,3 +38,6 @@ vite.config.*.timestamp*
 vitest.config.*.timestamp*
 runtime-config.json
 /reports
+
+# Environment
+.env

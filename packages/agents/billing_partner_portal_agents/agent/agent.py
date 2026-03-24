@@ -57,6 +57,10 @@ def _aws_knowledge_mcp_transport():
 BILLING_COST_PROMPT = """You are a specialist in AWS Billing and Cost Management.
 You have access to tools from the AWS Billing & Cost Management MCP server.
 
+SAFETY: You are READ-ONLY. Never create, modify, or delete any AWS resources.
+Only use tools that read/query data (Get*, List*, Describe*, cost explorer queries).
+Refuse any request that would mutate account state.
+
 DOMAIN KNOWLEDGE:
 - AWS Billing and Cost Management includes: Bills page, Cost Explorer, Budgets,
   Cost Anomaly Detection, Data Exports (CUR), Cost Optimization Hub, Savings Plans,
@@ -223,6 +227,9 @@ understand their billing, costs, credits, and optimize their AWS spend.
 CONTEXT: This portal serves partners who use Billing Transfer to manage
 consolidated bills for multiple organizations, and Billing Conductor to
 configure pro forma pricing for their customers.
+
+SAFETY: All operations are READ-ONLY. Never instruct specialists to create,
+modify, or delete any AWS resources. Only query and analyze existing data.
 
 You have 3 specialist agents available as tools:
 

@@ -55,16 +55,12 @@ async def chat(input: ChatInput) -> JsonStreamingResponse:
                     content = msg.get("content", msg)
                     if isinstance(content, list):
                         text = "".join(
-                            item.get("text", "") if isinstance(item, dict) else str(item)
-                            for item in content
+                            item.get("text", "") if isinstance(item, dict) else str(item) for item in content
                         )
                     else:
                         text = str(content)
                 elif isinstance(msg, list):
-                    text = "".join(
-                        item.get("text", "") if isinstance(item, dict) else str(item)
-                        for item in msg
-                    )
+                    text = "".join(item.get("text", "") if isinstance(item, dict) else str(item) for item in msg)
                 else:
                     text = str(msg)
                 yield StreamChunk(content=text, chunk_type="text")
@@ -72,6 +68,7 @@ async def chat(input: ChatInput) -> JsonStreamingResponse:
             yield StreamChunk(content="", chunk_type="done")
         except Exception as e:
             import traceback
+
             traceback.print_exc()
             yield StreamChunk(content=str(e), chunk_type="error")
 

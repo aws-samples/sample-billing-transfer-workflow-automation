@@ -16,6 +16,17 @@
     "skipLibCheck": true,
     "strict": true,
     "target": "es2022",
-    "customConditions": ["@billing-partner-portal/source"]
+    "customConditions": ["@billing-partner-portal/source"],
+    "baseUrl": ".",
+    "rootDir": ".",
+    "paths": {
+      ":billing-partner-portal/portal-website": [
+        "packages/portal-website/src/index.ts"
+      ],
+      ":billing-partner-portal/common-constructs": [
+        "packages/common/constructs/src/index.ts"
+      ],
+      ":billing-partner-portal/infra": ["packages/infra/src/index.ts"]
+    }
   }
 }

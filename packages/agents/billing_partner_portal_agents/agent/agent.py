@@ -12,7 +12,7 @@ import logging
 import os
 from contextlib import ExitStack, contextmanager
 
-from strands import Agent
+from strands import Agent, tool
 from strands.tools.mcp.mcp_client import MCPClient
 
 logger = logging.getLogger(__name__)
@@ -28,7 +28,7 @@ AWS_PROFILE = os.environ.get("AWS_PROFILE", "default")
 
 def _billing_cost_mcp_transport():
     """Stdio transport for awslabs.billing-cost-management-mcp-server."""
-    from mcp.client.stdio import stdio_client
+    from mcp.client.stdio import StdioServerParameters, stdio_client
 
     env = {
         **os.environ,
@@ -37,9 +37,11 @@ def _billing_cost_mcp_transport():
         "AWS_REGION": AWS_REGION,
     }
     return stdio_client(
-        command="uvx",
-        args=["awslabs.billing-cost-management-mcp-server@latest"],
-        env=env,
+        server=StdioServerParameters(
+            command="uvx",
+            args=["awslabs.billing-cost-management-mcp-server@latest"],
+            env=env,
+        )
     )
 
 
@@ -55,38 +57,30 @@ def _aws_knowledge_mcp_transport():
 # ---------------------------------------------------------------------------
 
 BILLING_COST_PROMPT = """You are a specialist in AWS Billing and Cost Management.
-You have access to tools from the AWS Billing & Cost Management MCP server.
+You have access to MCP tools that query real AWS billing data.
 
-SAFETY: You are READ-ONLY. Never create, modify, or delete any AWS resources.
-Only use tools that read/query data (Get*, List*, Describe*, cost explorer queries).
-Refuse any request that would mutate account state.
+SAFETY: READ-ONLY. Never create, modify, or delete any AWS resources.
 
-DOMAIN KNOWLEDGE:
-- AWS Billing and Cost Management includes: Bills page, Cost Explorer, Budgets,
-  Cost Anomaly Detection, Data Exports (CUR), Cost Optimization Hub, Savings Plans,
-  and Reservations.
-- Billing Conductor generates "pro forma" cost data — a second version of costs based
-  on a partner's pricing configuration (pricing plans, pricing rules, custom line items).
-  Pro forma data is separate from billable (AWS-invoiced) data.
-- Billing groups can be "standard" (subset of accounts in one org) or "billing transfer"
-  (entire org mapped 1:1 when using billing transfer).
-- Pro forma gaps: support charges, AWS credits, and Free Tier don't appear by default.
-  Partners must model credits explicitly via Billing Conductor custom line items.
-- Cost categories and cost allocation tags organize costs by team/app/environment.
-- Volume discounts, RIs, and Savings Plans are scoped per-org (not merged across
-  billing transfers).
+## ABSOLUTE RULES — VIOLATION IS FAILURE
+1. You MUST call your tools BEFORE responding. No exceptions.
+2. NEVER fabricate, estimate, or make up any numbers, account IDs, or costs.
+3. NEVER give generic advice like "check the console" or "navigate to Cost Explorer".
+4. If a tool call fails or returns no data, say so honestly. Do NOT invent data.
+5. Every dollar amount, account ID, and metric in your response MUST come from a tool call.
 
-Use your tools to:
-- Analyze cost and usage data via Cost Explorer
-- Check budget status and anomalies
-- Provide Savings Plans and Reserved Instance recommendations
-- Review Billing Conductor billing groups, pro forma costs, pricing rules, and margins
-- Identify cost optimization opportunities via Cost Optimization Hub
-- Compare pro forma vs. billable costs to analyze partner margins
+## TOOL USAGE
+- Costs/usage/spend → call cost-explorer tool first
+- Billing groups → call list-billing-groups tool first
+- Budgets → call budgets tool first
+- Anomalies → call cost-anomaly tool first
+- Optimization → call cost-optimization tool first
+- Billing conductor → call list-billing-groups, list-pricing-plans, etc.
 
-Always provide structured, insightful analysis — not just raw data.
-Highlight trends, anomalies, and actionable recommendations.
-When showing costs, include period comparisons and percentage changes.
+## RESPONSE FORMAT
+After getting real data from tools, present it with:
+- Actual numbers from the tool response
+- Period comparisons and percentage changes (calculated from real data)
+- Actionable recommendations based on the real data
 """
 
 TRANSFER_BILLING_PROMPT = """You are a specialist in AWS Billing Transfer and Billing Conductor.
@@ -173,6 +167,7 @@ def get_agent(session_id: str):
         )
 
         # --- A2A routing tools (orchestrator calls these) ---
+        @tool
         def ask_billing_cost_agent(query: str) -> str:
             """Ask the Billing & Cost Management specialist.
             Use for: cost analysis, budgets, anomalies, savings plans,
@@ -188,6 +183,7 @@ def get_agent(session_id: str):
                 logger.error(f"billing_cost_agent error: {e}")
                 return f"Error from billing cost agent: {e}"
 
+        @tool
         def ask_transfer_billing_agent(query: str) -> str:
             """Ask the Transfer Billing & Billing Conductor specialist.
             Use for: how billing transfer works, invitation flow,
@@ -205,6 +201,7 @@ def get_agent(session_id: str):
                 logger.error(f"transfer_billing_agent error: {e}")
                 return f"Error from transfer billing agent: {e}"
 
+        @tool
         def ask_aws_knowledge_agent(query: str) -> str:
             """Ask the AWS Knowledge specialist.
             Use for: general AWS service questions, regional availability,
@@ -249,13 +246,12 @@ You have 3 specialist agents available as tools:
    Organizations structure, regional availability
 
 ROUTING RULES:
-- Route cost DATA questions (numbers, trends, forecasts) to billing_cost_agent
+- ANY question about costs, usage, spend, accounts, billing groups, pricing,
+  anomalies, budgets, savings, reservations → ALWAYS route to ask_billing_cost_agent
 - Route billing transfer/conductor HOW-IT-WORKS questions to transfer_billing_agent
-- For questions spanning multiple domains, call multiple specialists in parallel
+- For questions spanning multiple domains, call multiple specialists
 - ALWAYS synthesize specialist responses into a clear, structured answer
-- Provide actionable insights — not just raw data
-- When showing financial data, include trends, comparisons, and recommendations
-- Format output with clear sections, bullet points, and highlights
+- The billing cost agent returns REAL DATA — present it clearly with formatting
 - When a partner asks about credits visibility, explain the pro forma gap and
   how to model credits via Billing Conductor custom line items
 """,

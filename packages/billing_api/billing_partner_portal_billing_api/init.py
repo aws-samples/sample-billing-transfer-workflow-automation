@@ -79,8 +79,6 @@ app = FastAPI(title="BillingApi", responses={500: {"model": InternalServerErrorD
 # Add cors middleware
 @app.middleware("http")
 async def cors_middleware(request: Request, call_next):
-    response = await call_next(request)
-
     origin = request.headers.get("origin")
     allowed_origins = os.environ.get("ALLOWED_ORIGINS", "").split(",") if os.environ.get("ALLOWED_ORIGINS") else []
 
@@ -90,6 +88,11 @@ async def cors_middleware(request: Request, call_next):
     cors_origin = "*"
     if allowed_origins and not is_localhost:
         cors_origin = origin if is_allowed_origin else allowed_origins[0]
+
+    if request.method == "OPTIONS":
+        response = Response(status_code=204)
+    else:
+        response = await call_next(request)
 
     response.headers["Access-Control-Allow-Origin"] = cors_origin
     response.headers["Access-Control-Allow-Methods"] = "*"

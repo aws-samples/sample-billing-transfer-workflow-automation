@@ -6,14 +6,14 @@ import {
   Container,
   Box,
   ColumnLayout,
-  Link,
   Spinner,
   StatusIndicator,
-  Table,
   BarChart,
   PieChart,
+  Grid,
+  Badge,
 } from '@cloudscape-design/components';
-import { createFileRoute, useNavigate } from '@tanstack/react-router';
+import { createFileRoute } from '@tanstack/react-router';
 import { useBillingApiClient } from '../hooks/useBillingApiClient';
 import type { DashboardData } from '../generated/billing-api/types.gen';
 
@@ -21,40 +21,62 @@ export const Route = createFileRoute('/')({
   component: HomePage,
 });
 
-function MetricCard({
+interface TransferSummary {
+  totalMyView: string;
+  totalShowback: string;
+  totalMargin: string;
+  transfers: { billSourceName: string; status: string }[];
+}
+
+function KPI({
   title,
   value,
   subtitle,
   loading,
+  trend,
 }: {
   title: string;
   value: string;
   subtitle?: string;
   loading: boolean;
+  trend?: 'positive' | 'negative' | 'neutral';
 }) {
   return (
     <Container>
-      <Box fontSize="body-s" color="text-body-secondary">
-        {title}
-      </Box>
-      <Box fontSize="heading-xl" fontWeight="bold" padding={{ top: 'xxs' }}>
-        {loading ? <Spinner size="normal" /> : value}
-      </Box>
-      {subtitle && (
-        <Box fontSize="body-s" color="text-body-secondary">
-          {subtitle}
+      <SpaceBetween size="xxs">
+        <Box variant="small" color="text-body-secondary">
+          {title}
         </Box>
-      )}
+        <Box variant="h1" fontSize="display-l" fontWeight="bold">
+          {loading ? <Spinner size="normal" /> : value}
+        </Box>
+        {subtitle && (
+          <Box variant="small">
+            {trend === 'positive' && (
+              <StatusIndicator type="success">{subtitle}</StatusIndicator>
+            )}
+            {trend === 'negative' && (
+              <StatusIndicator type="error">{subtitle}</StatusIndicator>
+            )}
+            {(!trend || trend === 'neutral') && (
+              <Box color="text-body-secondary">{subtitle}</Box>
+            )}
+          </Box>
+        )}
+      </SpaceBetween>
     </Container>
   );
 }
 
 function HomePage() {
-  const navigate = useNavigate();
   const client = useBillingApiClient();
   const [data, setData] = useState<DashboardData | null>(null);
+  const [transfer, setTransfer] = useState<TransferSummary | null>(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [transferLoading, setTransferLoading] = useState(true);
+
+  const apiBase =
+    import.meta.env.MODE === 'serve-local' ? 'http://localhost:8000' : '';
 
   useEffect(() => {
     let cancelled = false;
@@ -63,12 +85,31 @@ function HomePage() {
       .then((d) => {
         if (!cancelled) setData(d);
       })
-      .catch((e) => {
-        if (!cancelled) setError(e.message ?? 'Failed to load dashboard');
-      })
+      .catch(() => {})
       .finally(() => {
         if (!cancelled) setLoading(false);
       });
+
+    fetch(`${apiBase}/transfer-dashboard`)
+      .then((r) => r.json())
+      .then((json) => {
+        if (!cancelled) {
+          setTransfer({
+            totalMyView: json.total_my_view,
+            totalShowback: json.total_showback,
+            totalMargin: json.total_margin,
+            transfers: (json.transfers ?? []).map((t: any) => ({
+              billSourceName: t.bill_source_name,
+              status: t.status,
+            })),
+          });
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setTransferLoading(false);
+      });
+
     return () => {
       cancelled = true;
     };
@@ -80,30 +121,28 @@ function HomePage() {
       value: parseFloat(s.amount),
     })) ?? [];
 
+  const activeTransfers =
+    transfer?.transfers.filter((t) => t.status === 'ACTIVE').length ?? 0;
+
   return (
     <ContentLayout
       header={
         <Header
-          description="Real-time billing insights across your partner accounts"
-          actions={
-            <Link onFollow={() => navigate({ to: '/chat' })}>
-              Open Billing Assistant →
-            </Link>
-          }
+          variant="h1"
+          description="Consolidated billing overview across your partner organization"
         >
-          AWS Billing Partner Portal
+          Dashboard
         </Header>
       }
     >
       <SpaceBetween size="l">
-        {error && <StatusIndicator type="error">{error}</StatusIndicator>}
-
-        <ColumnLayout columns={3}>
-          <MetricCard
+        {/* Executive KPIs */}
+        <ColumnLayout columns={4} variant="text-grid">
+          <KPI
             title="Current Month Spend"
             value={
               data
-                ? `$${parseFloat(data.totalCurrentMonth).toLocaleString()}`
+                ? `$${parseFloat(data.totalCurrentMonth).toLocaleString(undefined, { minimumFractionDigits: 2 })}`
                 : '-'
             }
             subtitle={
@@ -113,25 +152,72 @@ function HomePage() {
             }
             loading={loading}
           />
-          <MetricCard
-            title="Billing Groups"
-            value={data ? String(data.billingGroups.length) : '-'}
-            subtitle="Active transfer billing groups"
-            loading={loading}
+          <KPI
+            title="Pro Forma Revenue"
+            value={
+              transfer
+                ? `$${parseFloat(transfer.totalShowback).toLocaleString(undefined, { minimumFractionDigits: 2 })}`
+                : '-'
+            }
+            subtitle="Billed to downstream accounts"
+            loading={transferLoading}
           />
-          <MetricCard
-            title="Linked Accounts"
-            value={data ? String(data.accountCount) : '-'}
-            subtitle="Across all billing groups"
-            loading={loading}
+          <KPI
+            title="Margin"
+            value={
+              transfer
+                ? `$${parseFloat(transfer.totalMargin).toLocaleString(undefined, { minimumFractionDigits: 2 })}`
+                : '-'
+            }
+            subtitle={
+              transfer && parseFloat(transfer.totalMargin) >= 0
+                ? 'Positive margin'
+                : 'Negative margin'
+            }
+            loading={transferLoading}
+            trend={
+              transfer
+                ? parseFloat(transfer.totalMargin) >= 0
+                  ? 'positive'
+                  : 'negative'
+                : undefined
+            }
+          />
+          <KPI
+            title="Active Transfers"
+            value={transferLoading ? '-' : String(activeTransfers)}
+            subtitle={`${data?.accountCount ?? 0} linked accounts`}
+            loading={transferLoading}
           />
         </ColumnLayout>
 
-        <ColumnLayout columns={2}>
-          {data?.monthlyCosts && data.monthlyCosts.length > 0 && (
-            <Container
-              header={<Header variant="h2">Monthly Cost Trend</Header>}
-            >
+        {/* Active Billing Groups */}
+        {transfer && transfer.transfers.length > 0 && (
+          <ColumnLayout columns={transfer.transfers.length}>
+            {transfer.transfers.map((t) => (
+              <Container key={t.billSourceName}>
+                <SpaceBetween size="xxs">
+                  <Box variant="small" color="text-body-secondary">
+                    Billing Group
+                  </Box>
+                  <Box fontWeight="bold" fontSize="heading-m">
+                    {t.billSourceName}
+                  </Box>
+                  <Badge
+                    color={t.status === 'ACTIVE' ? 'green' : 'grey'}
+                  >
+                    {t.status}
+                  </Badge>
+                </SpaceBetween>
+              </Container>
+            ))}
+          </ColumnLayout>
+        )}
+
+        {/* Charts */}
+        <Grid gridDefinition={[{ colspan: 7 }, { colspan: 5 }]}>
+          <Container header={<Header variant="h2">Monthly Cost Trend</Header>}>
+            {data?.monthlyCosts && data.monthlyCosts.length > 0 ? (
               <BarChart
                 series={[
                   {
@@ -146,82 +232,40 @@ function HomePage() {
                 xDomain={data.monthlyCosts.map((c) => c.period)}
                 yTitle="Cost (USD)"
                 xTitle="Month"
-                height={250}
+                height={280}
                 hideFilter
                 hideLegend
               />
-            </Container>
-          )}
+            ) : (
+              <Box padding="l" textAlign="center" color="text-body-secondary">
+                {loading ? <Spinner /> : 'No cost data available'}
+              </Box>
+            )}
+          </Container>
 
-          {pieData.length > 0 && (
-            <Container
-              header={
-                <Header variant="h2">Spend by Service (Current Month)</Header>
-              }
-            >
+          <Container header={<Header variant="h2">Spend by Service</Header>}>
+            {pieData.length > 0 ? (
               <PieChart
                 data={pieData}
                 detailPopoverContent={(datum) => [
                   { key: 'Cost', value: `$${datum.value.toFixed(2)}` },
                   {
                     key: 'Share',
-                    value: `${(
-                      (datum.value / pieData.reduce((a, b) => a + b.value, 0)) *
-                      100
-                    ).toFixed(1)}%`,
+                    value: `${((datum.value / pieData.reduce((a, b) => a + b.value, 0)) * 100).toFixed(1)}%`,
                   },
                 ]}
                 segmentDescription={(datum) => `$${datum.value.toFixed(2)}`}
                 size="medium"
                 hideFilter
-                hideLegend={pieData.length > 8}
+                hideLegend={pieData.length > 6}
               />
-            </Container>
-          )}
-        </ColumnLayout>
-
-        {data?.billingGroups && data.billingGroups.length > 0 && (
-          <Table
-            header={<Header variant="h2">Billing Groups</Header>}
-            columnDefinitions={[
-              {
-                id: 'name',
-                header: 'Name',
-                cell: (item) => item.name,
-              },
-              {
-                id: 'status',
-                header: 'Status',
-                cell: (item) => (
-                  <StatusIndicator
-                    type={item.status === 'ACTIVE' ? 'success' : 'stopped'}
-                  >
-                    {item.status}
-                  </StatusIndicator>
-                ),
-              },
-              {
-                id: 'primaryAccount',
-                header: 'Primary Account',
-                cell: (item) => item.primaryAccountId,
-              },
-              {
-                id: 'members',
-                header: 'Members',
-                cell: (item) => item.size,
-              },
-              {
-                id: 'type',
-                header: 'Type',
-                cell: (item) =>
-                  item.computationPreference || 'Transfer Billing',
-              },
-            ]}
-            items={data.billingGroups}
-            sortingDisabled
-            variant="container"
-          />
-        )}
+            ) : (
+              <Box padding="l" textAlign="center" color="text-body-secondary">
+                {loading ? <Spinner /> : 'No service data available'}
+              </Box>
+            )}
+          </Container>
+        </Grid>
       </SpaceBetween>
     </ContentLayout>
   );

@@ -1,0 +1,163 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "CostExplorer",
+      "Effect": "Allow",
+      "Action": [
+        "ce:GetCostAndUsage",
+        "ce:GetCostAndUsageWithResources",
+        "ce:GetCostForecast",
+        "ce:GetUsageForecast",
+        "ce:GetDimensionValues",
+        "ce:GetTags",
+        "ce:GetCostCategories",
+        "ce:GetSavingsPlansUtilization",
+        "ce:GetSavingsPlansUtilizationDetails",
+        "ce:GetSavingsPlansCoverage",
+        "ce:GetReservationUtilization",
+        "ce:GetReservationCoverage",
+        "ce:GetAnomalies",
+        "ce:GetAnomalyMonitors",
+        "ce:GetAnomalySubscriptions",
+        "ce:GetRightsizingRecommendation"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "BillingConductor",
+      "Effect": "Allow",
+      "Action": [
+        "billingconductor:ListBillingGroups",
+        "billingconductor:ListAccountAssociations",
+        "billingconductor:ListBillingGroupCostReports",
+        "billingconductor:GetBillingGroupCostReport",
+        "billingconductor:ListCustomLineItems",
+        "billingconductor:ListCustomLineItemVersions",
+        "billingconductor:ListResourcesAssociatedToCustomLineItem",
+        "billingconductor:ListPricingRules",
+        "billingconductor:ListPricingPlans",
+        "billingconductor:ListPricingRulesAssociatedToPricingPlan",
+        "billingconductor:ListPricingPlansAssociatedWithPricingRule"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "ComputeOptimizer",
+      "Effect": "Allow",
+      "Action": [
+        "compute-optimizer:GetRecommendationSummaries",
+        "compute-optimizer:GetEC2InstanceRecommendations",
+        "compute-optimizer:GetAutoScalingGroupRecommendations",
+        "compute-optimizer:GetEBSVolumeRecommendations",
+        "compute-optimizer:GetLambdaFunctionRecommendations",
+        "compute-optimizer:GetEnrollmentStatus"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "CostOptimizationHub",
+      "Effect": "Allow",
+      "Action": [
+        "cost-optimization-hub:ListRecommendations",
+        "cost-optimization-hub:ListRecommendationSummaries",
+        "cost-optimization-hub:GetRecommendation",
+        "cost-optimization-hub:ListEnrollmentStatuses",
+        "cost-optimization-hub:GetPreferences"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "S3StorageLens",
+      "Effect": "Allow",
+      "Action": [
+        "s3:GetStorageLensConfiguration",
+        "s3:GetStorageLensDashboard",
+        "s3:ListStorageLensConfigurations"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "AthenaForStorageLens",
+      "Effect": "Allow",
+      "Action": [
+        "athena:StartQueryExecution",
+        "athena:GetQueryExecution",
+        "athena:GetQueryResults",
+        "athena:GetWorkGroup"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "Pricing",
+      "Effect": "Allow",
+      "Action": [
+        "pricing:GetProducts",
+        "pricing:DescribeServices",
+        "pricing:GetAttributeValues",
+        "pricing:GetPriceListFileUrl",
+        "pricing:ListPriceLists"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "BCMPricingCalculator",
+      "Effect": "Allow",
+      "Action": [
+        "bcm-pricing-calculator:List*",
+        "bcm-pricing-calculator:Get*"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "Budgets",
+      "Effect": "Allow",
+      "Action": [
+        "budgets:DescribeBudgets",
+        "budgets:DescribeBudget",
+        "budgets:DescribeBudgetPerformanceHistory",
+        "budgets:ViewBudget"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "FreeTier",
+      "Effect": "Allow",
+      "Action": [
+        "freetier:GetFreeTierUsage"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "Organizations",
+      "Effect": "Allow",
+      "Action": [
+        "organizations:ListAccounts",
+        "organizations:DescribeOrganization",
+        "organizations:DescribeAccount"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "Billing",
+      "Effect": "Allow",
+      "Action": [
+        "billing:Get*",
+        "billing:List*"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "BedrockForChat",
+      "Effect": "Allow",
+      "Action": [
+        "bedrock:InvokeModel",
+        "bedrock:InvokeModelWithResponseStream"
+      ],
+      "Resource": [
+        "arn:aws:bedrock:*:*:inference-profile/*",
+        "arn:aws:bedrock:*::foundation-model/*"
+      ]
+    }
+  ]
+}

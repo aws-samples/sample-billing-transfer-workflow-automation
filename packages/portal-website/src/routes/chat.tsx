@@ -37,9 +37,9 @@ const SUGGESTIONS = [
     description: 'List all my billing groups and their account associations',
   },
   {
-    title: 'Transfer Billing',
+    title: 'Billing Transfer',
     description:
-      'How does transfer billing work between partner and customer accounts?',
+      'How does billing transfer work between partner and customer accounts?',
   },
   {
     title: 'Optimization',
@@ -234,12 +234,16 @@ function ChatPage() {
       try {
         const stream = await client.chat({ message: trimmed, sessionId });
         let fullText = '';
-        for await (const chunk of stream) {
-          if (chunk.chunkType === 'text' && chunk.content) {
-            fullText += chunk.content;
-          } else if (chunk.chunkType === 'error') {
-            throw new Error(chunk.content);
+        try {
+          for await (const chunk of stream) {
+            if (chunk.chunkType === 'text' && chunk.content) {
+              fullText += chunk.content;
+            } else if (chunk.chunkType === 'error') {
+              if (!fullText) throw new Error(chunk.content);
+            }
           }
+        } catch (streamErr) {
+          if (!fullText) throw streamErr;
         }
         setMessages((prev) => [
           ...prev,

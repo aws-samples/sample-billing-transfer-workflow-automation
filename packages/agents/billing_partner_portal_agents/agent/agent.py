@@ -19,6 +19,19 @@ logger = logging.getLogger(__name__)
 
 AWS_REGION = os.environ.get("AWS_REGION", "us-east-1")
 AWS_PROFILE = os.environ.get("AWS_PROFILE", "default")
+BEDROCK_MODEL_ID = os.environ.get(
+    "BEDROCK_MODEL_ID",
+    "amazon.nova-pro-v1:0",
+)
+
+
+# ---------------------------------------------------------------------------
+# Shared model instance
+# ---------------------------------------------------------------------------
+
+def _get_model():
+    from strands.models.bedrock import BedrockModel
+    return BedrockModel(model_id=BEDROCK_MODEL_ID)
 
 
 # ---------------------------------------------------------------------------
@@ -142,28 +155,27 @@ def get_agent(session_id: str):
 
         billing_cost_agent = Agent(
             system_prompt=BILLING_COST_PROMPT,
+            model=_get_model(),
             tools=[*billing_tools],
             callback_handler=None,
         )
 
         # --- Transfer Billing (AWS Knowledge MCP) ---
-        transfer_mcp = MCPClient(_aws_knowledge_mcp_transport)
-        stack.enter_context(transfer_mcp)
-        transfer_tools = transfer_mcp.list_tools_sync()
-
-        transfer_billing_agent = Agent(
-            system_prompt=TRANSFER_BILLING_PROMPT,
-            tools=[*transfer_tools],
-            callback_handler=None,
-        )
-
-        # --- AWS Knowledge (shared MCP, separate agent instance) ---
         knowledge_mcp = MCPClient(_aws_knowledge_mcp_transport)
         stack.enter_context(knowledge_mcp)
         knowledge_tools = knowledge_mcp.list_tools_sync()
 
+        transfer_billing_agent = Agent(
+            system_prompt=TRANSFER_BILLING_PROMPT,
+            model=_get_model(),
+            tools=[*knowledge_tools],
+            callback_handler=None,
+        )
+
+        # --- AWS Knowledge (shared MCP connection) ---
         aws_knowledge_agent = Agent(
             system_prompt=AWS_KNOWLEDGE_PROMPT,
+            model=_get_model(),
             tools=[*knowledge_tools],
             callback_handler=None,
         )
@@ -219,6 +231,7 @@ def get_agent(session_id: str):
 
         # --- Orchestrator ---
         orchestrator = Agent(
+            model=_get_model(),
             system_prompt="""You are the AWS Billing Partner Portal orchestrator.
 You help AWS partners and their downstream customers (bill-source accounts)
 understand their billing, costs, credits, and optimize their AWS spend.

@@ -44,7 +44,10 @@ dependencies = [
   "aws-lambda-powertools==3.25.0",
   "aws-lambda-powertools[tracer]==3.25.0",
   "billing_partner_portal.agents",
-  "python-dotenv==1.2.2"
+  "python-dotenv==1.2.2",
+  "boto3>=1.42.0",
+  "pyarrow>=18.0.0",
+  "pandas>=2.0.0"
 ]
 
 [build-system]

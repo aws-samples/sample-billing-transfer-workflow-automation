@@ -149,6 +149,12 @@ React (Cloudscape UI)  →  FastAPI Backend  →  MCP Server (stdio)  →  AWS A
 
 ### Low Priority
 
+#### CUDOS Dashboard Integration
+- Deploy Cloud Intelligence Dashboards (CUDOS/CID/KPI) on top of the CUR data in Athena
+- Provides executive-level QuickSight dashboards for cost optimization, RI/SP tracking
+- Architecture already in place: CUR 2.0 → S3 → Glue → Athena — just needs QuickSight layer
+- Reference: https://docs.aws.amazon.com/guidance/latest/cloud-intelligence-dashboards/cudos-cid-kpi.html
+
 #### Data Caching
 - Cost Explorer API costs $0.01/request — cache responses for 5-10 minutes
 - Reduce MCP server spin-up overhead (currently starts new process per request)

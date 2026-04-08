@@ -5,6 +5,7 @@ import os
 import uuid
 from datetime import datetime, timedelta
 
+import boto3
 import uvicorn
 from dotenv import load_dotenv
 from pydantic import BaseModel
@@ -667,6 +668,877 @@ async def chat(input: ChatInput) -> JsonStreamingResponse:
             yield StreamChunk(content=str(e), chunk_type="error")
 
     return JsonStreamingResponse(generate())
+
+
+# ── Pro Forma Gap Detection ─────────────────────────────────────────────────
+
+
+class GapDetail(BaseModel):
+    category: str  # SUPPORT | CREDIT | REFUND
+    my_view_amount: str
+    showback_amount: str
+    cli_amount: str
+    gap: str  # uncovered amount
+
+
+class BillingGroupGap(BaseModel):
+    billing_group_name: str
+    billing_group_arn: str
+    primary_account_id: str
+    my_view_total: str
+    showback_total: str
+    margin: str
+    gaps: list[GapDetail]
+    suggested_clis: list[dict]
+
+
+class GapAnalysisData(BaseModel):
+    billing_groups: list[BillingGroupGap]
+    total_uncovered: str
+
+
+def _fetch_gap_analysis() -> GapAnalysisData:
+    """Compare My View vs Showback per billing group and identify uncovered gaps."""
+    client = _build_mcp_client()
+    with client:
+        billing_groups = _fetch_billing_groups(client)
+        bg_map = {bg.arn: bg for bg in billing_groups}
+
+        # Get margin data (My View vs Showback)
+        cost_reports = _call_tool(client, "list-billing-group-cost-reports")
+        reports = cost_reports.get("data", {}).get("billing_group_cost_reports", [])
+        # Fall back to previous month if current is empty
+        if all(float(r.get("aws_cost", 0)) == 0 for r in reports):
+            prev = (datetime.now() - timedelta(days=1)).strftime("%Y-%m")
+            cost_reports = _call_tool(client, "list-billing-group-cost-reports", {"billing_period": prev})
+            reports = cost_reports.get("data", {}).get("billing_group_cost_reports", [])
+
+        # Get existing CLIs
+        cli_raw = _call_tool(client, "list-custom-line-items")
+        all_clis = cli_raw.get("data", {}).get("custom_line_items", [])
+
+        # Get service-level costs from My View to detect support charges
+        now = datetime.now()
+        prev_start = (now.replace(day=1) - timedelta(days=1)).replace(day=1).strftime("%Y-%m-%d")
+        month_start = now.replace(day=1).strftime("%Y-%m-%d")
+        support_costs = {}
+        try:
+            r = _call_tool(client, "cost-explorer", {
+                "operation": "getCostAndUsage",
+                "start_date": prev_start,
+                "end_date": month_start,
+                "granularity": "MONTHLY",
+                "metrics": '["UnblendedCost"]',
+                "group_by": '[{"Type": "DIMENSION", "Key": "SERVICE"}]',
+            })
+            results = _extract_results_by_time(r)
+            if results:
+                for g in results[0].get("Groups", []):
+                    svc = g.get("Keys", [""])[0]
+                    amt = float(g.get("Metrics", {}).get("UnblendedCost", {}).get("Amount", "0"))
+                    if "support" in svc.lower() and amt > 0:
+                        support_costs["total"] = support_costs.get("total", 0) + amt
+        except Exception as e:
+            logger.warning(f"gap_analysis support detection error: {e}")
+
+        # Get credit amounts from My View
+        credit_total = 0.0
+        try:
+            r = _call_tool(client, "cost-explorer", {
+                "operation": "getCostAndUsage",
+                "start_date": prev_start,
+                "end_date": month_start,
+                "granularity": "MONTHLY",
+                "metrics": '["UnblendedCost"]',
+                "filter": '{"Dimensions": {"Key": "RECORD_TYPE", "Values": ["Credit", "Refund"]}}',
+            })
+            results = _extract_results_by_time(r)
+            if results:
+                amt = float(results[0].get("Total", {}).get("UnblendedCost", {}).get("Amount", "0"))
+                credit_total = abs(amt)
+        except Exception as e:
+            logger.warning(f"gap_analysis credit detection error: {e}")
+
+    # Analyze each billing group
+    bg_name_map = {bg.arn: bg.name for bg in billing_groups}
+    total_uncovered = 0.0
+    bg_gaps = []
+
+    for r in reports:
+        arn = r.get("arn", "")
+        bg = bg_map.get(arn)
+        if not bg:
+            continue
+
+        aws_cost = float(r.get("aws_cost", 0))
+        proforma = float(r.get("proforma_cost", 0))
+        margin_val = float(r.get("margin", 0))
+
+        # Find CLIs for this billing group
+        bg_clis = [c for c in all_clis if c.get("billing_group_arn") == arn]
+        support_cli_total = sum(
+            abs(float(c.get("charge_details", {}).get("flat", {}).get("charge_value", 0)))
+            for c in bg_clis
+            if "support" in c.get("name", "").lower() or "support" in c.get("description", "").lower()
+        )
+        credit_cli_total = sum(
+            abs(float(c.get("charge_details", {}).get("flat", {}).get("charge_value", 0)))
+            for c in bg_clis
+            if c.get("charge_details", {}).get("type") == "CREDIT"
+            or "credit" in c.get("name", "").lower()
+        )
+
+        # Estimate per-BG share of support/credits (proportional to cost)
+        total_aws = sum(float(x.get("aws_cost", 0)) for x in reports)
+        cost_share = aws_cost / total_aws if total_aws > 0 else 0
+        bg_support = support_costs.get("total", 0) * cost_share
+        bg_credits = credit_total * cost_share
+
+        gaps = []
+        suggested = []
+
+        # Support gap
+        support_gap = bg_support - support_cli_total
+        if bg_support > 0.01:
+            gaps.append(GapDetail(
+                category="SUPPORT",
+                my_view_amount=f"{bg_support:.2f}",
+                showback_amount="0.00",
+                cli_amount=f"{support_cli_total:.2f}",
+                gap=f"{max(support_gap, 0):.2f}",
+            ))
+            if support_gap > 0.01:
+                total_uncovered += support_gap
+                suggested.append({
+                    "name": f"Support-{bg.name}",
+                    "description": f"AWS Support charges for {bg.name}",
+                    "billing_group_arn": arn,
+                    "charge_type": "FEE",
+                    "flat_amount": round(support_gap, 2),
+                })
+
+        # Credit gap
+        credit_gap = bg_credits - credit_cli_total
+        if bg_credits > 0.01:
+            gaps.append(GapDetail(
+                category="CREDIT",
+                my_view_amount=f"{bg_credits:.2f}",
+                showback_amount="0.00",
+                cli_amount=f"{credit_cli_total:.2f}",
+                gap=f"{max(credit_gap, 0):.2f}",
+            ))
+            if credit_gap > 0.01:
+                total_uncovered += credit_gap
+                suggested.append({
+                    "name": f"Credit-{bg.name}",
+                    "description": f"AWS credits pass-through for {bg.name}",
+                    "billing_group_arn": arn,
+                    "charge_type": "CREDIT",
+                    "flat_amount": round(-credit_gap, 2),
+                })
+
+        bg_gaps.append(BillingGroupGap(
+            billing_group_name=bg.name,
+            billing_group_arn=arn,
+            primary_account_id=bg.primary_account_id,
+            my_view_total=f"{aws_cost:.2f}",
+            showback_total=f"{proforma:.2f}",
+            margin=f"{margin_val:.2f}",
+            gaps=gaps,
+            suggested_clis=suggested,
+        ))
+
+    return GapAnalysisData(
+        billing_groups=bg_gaps,
+        total_uncovered=f"{total_uncovered:.2f}",
+    )
+
+
+@app.get("/gap-analysis")
+@tracer.capture_method
+async def gap_analysis(demo: bool = False) -> GapAnalysisData:
+    """Detect pro forma gaps. Pass ?demo=true to inject simulated gaps for testing."""
+    loop = asyncio.get_event_loop()
+    data = await loop.run_in_executor(None, _fetch_gap_analysis)
+    if demo:
+        # Inject simulated gaps for demo/testing
+        for bg in data.billing_groups:
+            aws = float(bg.my_view_total)
+            if aws > 0:
+                support_amt = round(aws * 0.10, 2)  # simulate 10% support
+                credit_amt = round(aws * 0.05, 2)   # simulate 5% credits
+                bg.gaps = [
+                    GapDetail(category="SUPPORT", my_view_amount=f"{support_amt:.2f}", showback_amount="0.00", cli_amount="0.00", gap=f"{support_amt:.2f}"),
+                    GapDetail(category="CREDIT", my_view_amount=f"{credit_amt:.2f}", showback_amount="0.00", cli_amount="0.00", gap=f"{credit_amt:.2f}"),
+                ]
+                bg.suggested_clis = [
+                    {"name": f"Support-{bg.billing_group_name}", "description": f"AWS Business Support for {bg.billing_group_name}", "billing_group_arn": bg.billing_group_arn, "charge_type": "FEE", "flat_amount": support_amt},
+                    {"name": f"Credit-{bg.billing_group_name}", "description": f"AWS promotional credits for {bg.billing_group_name}", "billing_group_arn": bg.billing_group_arn, "charge_type": "CREDIT", "flat_amount": round(-credit_amt, 2)},
+                ]
+        data.total_uncovered = f"{sum(float(g.gap) for bg in data.billing_groups for g in bg.gaps):.2f}"
+    return data
+
+
+class ApplyCliInput(BaseModel):
+    name: str
+    description: str
+    billing_group_arn: str
+    charge_type: str  # FEE | CREDIT
+    flat_amount: float
+
+
+class ApplyCliResult(BaseModel):
+    success: bool
+    message: str
+
+
+class ApplyAllClisInput(BaseModel):
+    clis: list[ApplyCliInput]
+
+
+class ApplyAllClisResult(BaseModel):
+    created: list[str]
+    failed: list[str]
+    message: str
+
+
+def _apply_cli(cli: ApplyCliInput) -> ApplyCliResult:
+    """Create a single custom line item in Billing Conductor."""
+    bc = _boto_session().client("billingconductor")
+
+    # Billing period = current month (CLIs apply to current billing period)
+    billing_period = datetime.now().strftime("%Y-%m")
+
+    charge_details = {
+        "Type": cli.charge_type,
+        "Flat": {"ChargeValue": abs(cli.flat_amount)},
+    }
+
+    try:
+        bc.create_custom_line_item(
+            Name=cli.name,
+            Description=cli.description,
+            BillingGroupArn=cli.billing_group_arn,
+            BillingPeriodRange={
+                "InclusiveStartBillingPeriod": billing_period,
+            },
+            ChargeDetails=charge_details,
+        )
+        return ApplyCliResult(success=True, message=f"Created '{cli.name}'")
+    except Exception as e:
+        logger.error(f"create_custom_line_item error: {e}")
+        return ApplyCliResult(success=False, message=f"Failed '{cli.name}': {str(e)}")
+
+
+def _apply_all_clis(input: ApplyAllClisInput) -> ApplyAllClisResult:
+    created = []
+    failed = []
+    for cli in input.clis:
+        result = _apply_cli(cli)
+        if result.success:
+            created.append(cli.name)
+        else:
+            failed.append(result.message)
+    msg = f"Created {len(created)} CLI(s)"
+    if failed:
+        msg += f", {len(failed)} failed"
+    return ApplyAllClisResult(created=created, failed=failed, message=msg)
+
+
+@app.post("/gap-analysis/apply")
+@tracer.capture_method
+async def apply_clis(input: ApplyAllClisInput) -> ApplyAllClisResult:
+    """Create custom line items in Billing Conductor to close pro forma gaps."""
+    loop = asyncio.get_event_loop()
+    return await loop.run_in_executor(None, _apply_all_clis, input)
+
+
+# ── CUR Export Manager ──────────────────────────────────────────────────────
+
+def _boto_session():
+    profile = os.environ.get("AWS_PROFILE", None)
+    region = os.environ.get("AWS_REGION", "us-east-1")
+    return boto3.Session(profile_name=profile, region_name=region)
+
+
+class CurExportInfo(BaseModel):
+    export_name: str
+    export_arn: str | None = None
+    status: str  # HEALTHY | UNHEALTHY
+    billing_view: str  # MY_VIEW | SHOWBACK
+    s3_bucket: str
+    s3_prefix: str
+    format: str
+    billing_group_name: str | None = None
+    last_refreshed: str | None = None
+
+
+class BillingViewInfo(BaseModel):
+    arn: str
+    name: str
+    view_type: str  # BILLING_TRANSFER_SHOWBACK | BILLING_TRANSFER_MY_VIEW
+    source_account_id: str
+
+
+class BillingGroupOption(BaseModel):
+    name: str
+    arn: str
+    primary_account_id: str
+
+
+class CurManagerData(BaseModel):
+    exports: list[CurExportInfo]
+    billing_groups_without_cur: list[str]
+    billing_groups: list[BillingGroupOption]
+    billing_views: list[BillingViewInfo]
+
+
+class CreateCurExportInput(BaseModel):
+    billing_group_name: str
+    billing_group_arn: str
+    s3_bucket: str
+    s3_prefix: str = "cur-exports"
+    format: str = "PARQUET"  # PARQUET | TEXT_OR_CSV
+    billing_view: str = "SHOWBACK"  # MY_VIEW | SHOWBACK
+
+
+class CreateCurExportResult(BaseModel):
+    success: bool
+    export_name: str
+    message: str
+
+
+def _get_data_exports_client():
+    return _boto_session().client("bcm-data-exports")
+
+
+def _list_cur_exports() -> list[dict]:
+    """List all data exports via BCM Data Exports API, handling pagination manually."""
+    client = _get_data_exports_client()
+    exports = []
+    try:
+        next_token = None
+        while True:
+            kwargs = {"MaxResults": 100}
+            if next_token:
+                kwargs["NextToken"] = next_token
+            resp = client.list_exports(**kwargs)
+            exports.extend(resp.get("Exports", []))
+            next_token = resp.get("NextToken")
+            if not next_token:
+                break
+    except Exception as e:
+        logger.error(f"list_exports error: {e}")
+    return exports
+
+
+def _get_export_detail(client, export_arn: str) -> dict:
+    """Get full export details including S3 destination config."""
+    try:
+        resp = client.get_export(ExportArn=export_arn)
+        return resp
+    except Exception as e:
+        logger.error(f"get_export error for {export_arn}: {e}")
+        return {}
+
+
+def _parse_export(export_ref: dict, export_detail: dict, bg_name_map: dict[str, str], bg_account_map: dict[str, str]) -> CurExportInfo:
+    """Parse a BCM Data Exports export reference + detail into our model."""
+    # list_exports returns: ExportArn, ExportName, ExportStatus
+    name = export_ref.get("ExportName", "")
+    arn = export_ref.get("ExportArn", "")
+
+    status_obj = export_ref.get("ExportStatus", {})
+    status_code = status_obj.get("StatusCode", "UNKNOWN")
+    status = "HEALTHY" if status_code == "HEALTHY" else "UNHEALTHY"
+    last_refreshed = str(status_obj.get("LastRefreshedAt", "")) or None
+
+    # get_export returns full Export object with DestinationConfigurations
+    full_export = export_detail.get("Export", {})
+    dest = full_export.get("DestinationConfigurations", {})
+    s3_dest = dest.get("S3Destination", {})
+    s3_bucket = s3_dest.get("S3Bucket", "")
+    s3_prefix = s3_dest.get("S3Prefix", "")
+    fmt = s3_dest.get("S3OutputConfigurations", {}).get("Format", "PARQUET")
+
+    # Determine billing view from export name convention
+    name_lower = name.lower()
+    billing_view = "SHOWBACK" if "showback" in name_lower or "chargeback" in name_lower else "MY_VIEW"
+
+    # Match to billing group: try name, then account ID in name/prefix
+    searchable = f"{name_lower} {s3_prefix.lower()}"
+    bg_name = None
+    for _bg_arn, bname in bg_name_map.items():
+        safe = bname.lower().replace(" ", "-").replace("_", "-")
+        if safe in searchable:
+            bg_name = bname
+            break
+    if not bg_name:
+        # Try matching by primary account ID appearing in export name or S3 prefix
+        for _bg_arn, acct_id in bg_account_map.items():
+            if acct_id and acct_id in searchable:
+                bg_name = bg_name_map.get(_bg_arn)
+                break
+
+    return CurExportInfo(
+        export_name=name,
+        export_arn=arn,
+        status=status,
+        billing_view=billing_view,
+        s3_bucket=s3_bucket,
+        s3_prefix=s3_prefix,
+        format=fmt,
+        billing_group_name=bg_name,
+        last_refreshed=last_refreshed,
+    )
+
+
+def _fetch_cur_manager() -> CurManagerData:
+    """Fetch all CUR exports and identify billing groups without exports."""
+    # Get billing groups via MCP
+    mcp = _build_mcp_client()
+    with mcp:
+        billing_groups = _fetch_billing_groups(mcp)
+
+    bg_name_map = {bg.arn: bg.name for bg in billing_groups}
+    bg_account_map = {bg.arn: bg.primary_account_id for bg in billing_groups}
+    bg_names = {bg.name for bg in billing_groups}
+
+    # Get all data exports (list gives summary, get_export gives full detail)
+    raw_exports = _list_cur_exports()
+    de_client = _get_data_exports_client()
+    exports = []
+    for ref in raw_exports:
+        arn = ref.get("ExportArn", "")
+        detail = _get_export_detail(de_client, arn) if arn else {}
+        exports.append(_parse_export(ref, detail, bg_name_map, bg_account_map))
+
+    # Find billing groups that don't have a CUR export
+    covered = {e.billing_group_name for e in exports if e.billing_group_name}
+    missing = sorted(bg_names - covered)
+
+    # Build billing group options for the create form
+    bg_options = [
+        BillingGroupOption(name=bg.name, arn=bg.arn, primary_account_id=bg.primary_account_id)
+        for bg in billing_groups
+    ]
+
+    # Fetch billing views for the create form
+    billing_views = []
+    try:
+        billing_client = _boto_session().client("billing")
+        resp = billing_client.list_billing_views()
+        seen = set()
+        for v in resp.get("billingViews", []):
+            vtype = v.get("billingViewType", "")
+            src = v.get("sourceAccountId", "")
+            key = f"{vtype}-{src}"
+            if vtype.startswith("BILLING_TRANSFER") and key not in seen:
+                seen.add(key)
+                billing_views.append(BillingViewInfo(
+                    arn=v.get("arn", ""),
+                    name=v.get("name", ""),
+                    view_type=vtype,
+                    source_account_id=src,
+                ))
+    except Exception as e:
+        logger.warning(f"Could not fetch billing views: {e}")
+
+    return CurManagerData(
+        exports=exports,
+        billing_groups_without_cur=missing,
+        billing_groups=bg_options,
+        billing_views=billing_views,
+    )
+
+
+def _create_cur_export(input: CreateCurExportInput) -> CreateCurExportResult:
+    """Create a new CUR data export for a billing group."""
+    client = _get_data_exports_client()
+
+    safe_name = input.billing_group_name.lower().replace(" ", "-").replace("_", "-")
+    view_tag = "showback" if input.billing_view == "SHOWBACK" else "myview"
+    ts = datetime.now().strftime("%Y%m%d%H%M")
+    export_name = f"cur-{safe_name}-{view_tag}-{ts}"
+
+    # CUR 2.0 requires explicit column list — standard CUR columns
+    columns = (
+        "bill_bill_type, bill_billing_entity, bill_billing_period_end_date, "
+        "bill_billing_period_start_date, bill_invoice_id, bill_invoicing_entity, "
+        "bill_payer_account_id, bill_payer_account_name, cost_category, discount, "
+        "discount_bundled_discount, discount_total_discount, identity_line_item_id, "
+        "identity_time_interval, line_item_availability_zone, line_item_blended_cost, "
+        "line_item_blended_rate, line_item_currency_code, line_item_legal_entity, "
+        "line_item_line_item_description, line_item_line_item_type, "
+        "line_item_net_unblended_cost, line_item_net_unblended_rate, "
+        "line_item_normalization_factor, line_item_normalized_usage_amount, "
+        "line_item_operation, line_item_product_code, line_item_tax_type, "
+        "line_item_unblended_cost, line_item_unblended_rate, "
+        "line_item_usage_account_id, line_item_usage_account_name, "
+        "line_item_usage_amount, line_item_usage_end_date, "
+        "line_item_usage_start_date, line_item_usage_type, pricing_currency, "
+        "pricing_lease_contract_length, pricing_offering_class, "
+        "pricing_public_on_demand_cost, pricing_public_on_demand_rate, "
+        "pricing_purchase_option, pricing_rate_code, pricing_rate_id, "
+        "pricing_term, pricing_unit, product, product_comment, "
+        "product_fee_code, product_fee_description, product_from_location, "
+        "product_from_location_type, product_from_region_code, "
+        "product_instance_family, product_instance_type, product_instancesku, "
+        "product_location, product_location_type, product_operation, "
+        "product_pricing_unit, product_product_family, product_region_code, "
+        "product_servicecode, product_sku, product_to_location, "
+        "product_to_location_type, product_to_region_code, product_usagetype, "
+        "reservation_amortized_upfront_cost_for_usage, "
+        "reservation_amortized_upfront_fee_for_billing_period, "
+        "reservation_availability_zone, reservation_effective_cost, "
+        "reservation_end_time, reservation_modification_status, "
+        "reservation_net_amortized_upfront_cost_for_usage, "
+        "reservation_net_amortized_upfront_fee_for_billing_period, "
+        "reservation_net_effective_cost, reservation_net_recurring_fee_for_usage, "
+        "reservation_net_unused_amortized_upfront_fee_for_billing_period, "
+        "reservation_net_unused_recurring_fee, reservation_net_upfront_value, "
+        "reservation_normalized_units_per_reservation, "
+        "reservation_number_of_reservations, reservation_recurring_fee_for_usage, "
+        "reservation_reservation_a_r_n, reservation_start_time, "
+        "reservation_subscription_id, reservation_total_reserved_normalized_units, "
+        "reservation_total_reserved_units, reservation_units_per_reservation, "
+        "reservation_unused_amortized_upfront_fee_for_billing_period, "
+        "reservation_unused_normalized_unit_quantity, reservation_unused_quantity, "
+        "reservation_unused_recurring_fee, reservation_upfront_value, "
+        "resource_tags, savings_plan_amortized_upfront_commitment_for_billing_period, "
+        "savings_plan_end_time, savings_plan_instance_type_family, "
+        "savings_plan_net_amortized_upfront_commitment_for_billing_period, "
+        "savings_plan_net_recurring_commitment_for_billing_period, "
+        "savings_plan_net_savings_plan_effective_cost, savings_plan_offering_type, "
+        "savings_plan_payment_option, savings_plan_purchase_term, "
+        "savings_plan_recurring_commitment_for_billing_period, savings_plan_region, "
+        "savings_plan_savings_plan_a_r_n, savings_plan_savings_plan_effective_cost, "
+        "savings_plan_savings_plan_rate, savings_plan_start_time, "
+        "savings_plan_total_commitment_to_date, savings_plan_used_commitment"
+    )
+    query = f"SELECT {columns} FROM COST_AND_USAGE_REPORT"
+
+    # Resolve billing view ARN — look up from billing:ListBillingViews
+    billing_view_arn = ""
+    try:
+        billing_client = _boto_session().client("billing")
+        resp = billing_client.list_billing_views()
+        views = resp.get("BillingViews", resp.get("billingViews", []))
+        view_type = "BILLING_TRANSFER_SHOWBACK" if input.billing_view == "SHOWBACK" else "BILLING_TRANSFER_MY_VIEW"
+        # Find the most recent matching view for this source account
+        for v in views:
+            vtype = v.get("billingViewType", v.get("BillingViewType", ""))
+            if vtype == view_type:
+                billing_view_arn = v.get("arn", v.get("Arn", ""))
+                break  # take first match
+    except Exception as e:
+        logger.warning(f"Could not resolve billing view ARN: {e}")
+
+    # Compression must match format
+    compression = "PARQUET" if input.format == "PARQUET" else "GZIP"
+
+    table_config = {
+        "TIME_GRANULARITY": "DAILY",
+        "INCLUDE_RESOURCES": "FALSE",
+        "INCLUDE_MANUAL_DISCOUNT_COMPATIBILITY": "FALSE",
+        "INCLUDE_SPLIT_COST_ALLOCATION_DATA": "FALSE",
+    }
+    if billing_view_arn:
+        table_config["BILLING_VIEW_ARN"] = billing_view_arn
+
+    try:
+        client.create_export(
+            Export={
+                "Name": export_name,
+                "DataQuery": {
+                    "QueryStatement": query,
+                    "TableConfigurations": {"COST_AND_USAGE_REPORT": table_config},
+                },
+                "DestinationConfigurations": {
+                    "S3Destination": {
+                        "S3Bucket": input.s3_bucket,
+                        "S3Prefix": f"{input.s3_prefix}/{safe_name}",
+                        "S3Region": os.environ.get("AWS_REGION", "us-east-1"),
+                        "S3OutputConfigurations": {
+                            "OutputType": "CUSTOM",
+                            "Format": input.format,
+                            "Compression": compression,
+                            "Overwrite": "OVERWRITE_REPORT",
+                        },
+                    }
+                },
+                "RefreshCadence": {"Frequency": "SYNCHRONOUS"},
+            }
+        )
+        return CreateCurExportResult(
+            success=True,
+            export_name=export_name,
+            message=f"Export '{export_name}' created. Data will populate within 24-48 hours.",
+        )
+    except client.exceptions.ServiceQuotaExceededException:
+        return CreateCurExportResult(
+            success=False,
+            export_name=export_name,
+            message="Export quota exceeded. Delete unused exports or request a quota increase via Service Quotas.",
+        )
+    except Exception as e:
+        logger.error(f"create_export error: {e}")
+        return CreateCurExportResult(
+            success=False,
+            export_name=export_name,
+            message=f"Failed to create export: {str(e)}",
+        )
+
+
+@app.get("/cur-manager")
+@tracer.capture_method
+async def cur_manager() -> CurManagerData:
+    """List all CUR exports and identify billing groups without coverage."""
+    loop = asyncio.get_event_loop()
+    return await loop.run_in_executor(None, _fetch_cur_manager)
+
+
+@app.post("/cur-manager/create")
+@tracer.capture_method
+async def create_cur_export(input: CreateCurExportInput) -> CreateCurExportResult:
+    """Create a new CUR data export for a billing group."""
+    loop = asyncio.get_event_loop()
+    return await loop.run_in_executor(None, _create_cur_export, input)
+
+
+class DeleteCurExportInput(BaseModel):
+    export_arn: str
+
+
+class DeleteCurExportResult(BaseModel):
+    success: bool
+    message: str
+
+
+def _delete_cur_export(input: DeleteCurExportInput) -> DeleteCurExportResult:
+    client = _get_data_exports_client()
+    try:
+        client.delete_export(ExportArn=input.export_arn)
+        return DeleteCurExportResult(success=True, message="Export deleted.")
+    except Exception as e:
+        logger.error(f"delete_export error: {e}")
+        return DeleteCurExportResult(success=False, message=f"Failed: {str(e)}")
+
+
+@app.post("/cur-manager/delete")
+@tracer.capture_method
+async def delete_cur_export(input: DeleteCurExportInput) -> DeleteCurExportResult:
+    """Delete a CUR data export."""
+    loop = asyncio.get_event_loop()
+    return await loop.run_in_executor(None, _delete_cur_export, input)
+
+
+class BulkCreateInput(BaseModel):
+    s3_bucket: str
+    format: str = "PARQUET"
+
+
+class BulkCreateResult(BaseModel):
+    created: list[str]
+    failed: list[str]
+    message: str
+
+
+def _bulk_create_missing(input: BulkCreateInput) -> BulkCreateResult:
+    """Create CUR exports for all billing groups that don't have one — both Showback and My View."""
+    data = _fetch_cur_manager()
+    missing = data.billing_groups_without_cur
+    if not missing:
+        return BulkCreateResult(created=[], failed=[], message="All billing groups already have CUR exports.")
+
+    # Find ARNs for missing billing groups
+    bg_arn_map = {bg.name: bg.arn for bg in data.billing_groups}
+
+    created = []
+    failed = []
+    for bg_name in missing:
+        for view in ["SHOWBACK", "MY_VIEW"]:
+            result = _create_cur_export(CreateCurExportInput(
+                billing_group_name=bg_name,
+                billing_group_arn=bg_arn_map.get(bg_name, ""),
+                s3_bucket=input.s3_bucket,
+                s3_prefix="cur-exports",
+                format=input.format,
+                billing_view=view,
+            ))
+            if result.success:
+                created.append(result.export_name)
+            else:
+                failed.append(f"{bg_name} ({view}): {result.message}")
+
+    msg = f"Created {len(created)} export(s)"
+    if failed:
+        msg += f", {len(failed)} failed"
+    msg += ". Data will populate within 24-48 hours."
+    return BulkCreateResult(created=created, failed=failed, message=msg)
+
+
+@app.post("/cur-manager/create-all-missing")
+@tracer.capture_method
+async def bulk_create_missing(input: BulkCreateInput) -> BulkCreateResult:
+    """Create CUR exports for all billing groups that don't have coverage."""
+    loop = asyncio.get_event_loop()
+    return await loop.run_in_executor(None, _bulk_create_missing, input)
+
+
+# ── Customer Reports ────────────────────────────────────────────────────────
+
+import io
+
+from fastapi.responses import StreamingResponse as RawStreamingResponse
+
+ATHENA_DATABASE = "billing_portal_cur"
+ATHENA_TABLE = "cur_data"
+ATHENA_RESULTS_BUCKET = "billing-portal-athena-results-793332877332"
+
+
+class CustomerReportEntry(BaseModel):
+    billing_period: str
+    account_id: str
+    account_name: str
+    row_count: int
+
+
+class CustomerReportsData(BaseModel):
+    reports: list[CustomerReportEntry]
+    periods: list[str]
+    accounts: list[str]
+
+
+def _athena_query(query: str) -> str:
+    """Submit Athena query and return the query execution ID."""
+    client = _boto_session().client("athena")
+    resp = client.start_query_execution(
+        QueryString=query,
+        QueryExecutionContext={"Database": ATHENA_DATABASE},
+        ResultConfiguration={"OutputLocation": f"s3://{ATHENA_RESULTS_BUCKET}/"},
+    )
+    return resp["QueryExecutionId"]
+
+
+def _athena_wait(query_id: str, timeout: int = 30) -> str:
+    """Wait for Athena query to complete. Returns status."""
+    import time
+    client = _boto_session().client("athena")
+    for _ in range(timeout):
+        resp = client.get_query_execution(QueryExecutionId=query_id)
+        state = resp["QueryExecution"]["Status"]["State"]
+        if state in ("SUCCEEDED", "FAILED", "CANCELLED"):
+            return state
+        time.sleep(1)
+    return "TIMEOUT"
+
+
+def _athena_results(query_id: str) -> list[dict]:
+    """Fetch Athena query results as list of dicts."""
+    client = _boto_session().client("athena")
+    rows = []
+    kwargs = {"QueryExecutionId": query_id}
+    while True:
+        resp = client.get_query_results(**kwargs)
+        result_rows = resp["ResultSet"]["Rows"]
+        if not rows:
+            # First batch — first row is header
+            headers = [d.get("VarCharValue", "") for d in result_rows[0]["Data"]]
+            for row in result_rows[1:]:
+                vals = [d.get("VarCharValue", "") for d in row["Data"]]
+                rows.append(dict(zip(headers, vals)))
+        else:
+            for row in result_rows:
+                vals = [d.get("VarCharValue", "") for d in row["Data"]]
+                rows.append(dict(zip(headers, vals)))
+        token = resp.get("NextToken")
+        if not token:
+            break
+        kwargs["NextToken"] = token
+    return rows
+
+
+def _list_customer_reports() -> CustomerReportsData:
+    """Query Athena for available billing periods and accounts."""
+    query = f'''
+        SELECT "BILLING_PERIOD", line_item_usage_account_id,
+               line_item_usage_account_name, count(*) as cnt
+        FROM {ATHENA_TABLE}
+        GROUP BY "BILLING_PERIOD", line_item_usage_account_id, line_item_usage_account_name
+        ORDER BY "BILLING_PERIOD" DESC, line_item_usage_account_id
+    '''
+    qid = _athena_query(query)
+    status = _athena_wait(qid)
+    if status != "SUCCEEDED":
+        logger.error(f"Athena query failed: {status}")
+        return CustomerReportsData(reports=[], periods=[], accounts=[])
+
+    rows = _athena_results(qid)
+    reports = []
+    periods = set()
+    accounts = set()
+    for r in rows:
+        acct = r.get("line_item_usage_account_id", "")
+        period = r.get("BILLING_PERIOD", "")
+        periods.add(period)
+        accounts.add(acct)
+        reports.append(CustomerReportEntry(
+            billing_period=period,
+            account_id=acct,
+            account_name=r.get("line_item_usage_account_name", acct),
+            row_count=int(r.get("cnt", 0)),
+        ))
+    return CustomerReportsData(
+        reports=reports,
+        periods=sorted(periods, reverse=True),
+        accounts=sorted(accounts),
+    )
+
+
+def _generate_customer_csv(billing_period: str, account_id: str | None) -> str:
+    """Run Athena query filtered by period/account, return the S3 key of the CSV result."""
+    where = f"WHERE \"BILLING_PERIOD\" = '{billing_period}'"
+    if account_id:
+        where += f" AND line_item_usage_account_id = '{account_id}'"
+    query = f"SELECT * FROM {ATHENA_TABLE} {where}"
+    qid = _athena_query(query)
+    status = _athena_wait(qid, timeout=60)
+    if status != "SUCCEEDED":
+        raise Exception(f"Athena query failed: {status}")
+    # Athena writes results as CSV to S3 automatically
+    return f"s3://{ATHENA_RESULTS_BUCKET}/{qid}.csv"
+
+
+@app.get("/customer-reports")
+@tracer.capture_method
+async def customer_reports() -> CustomerReportsData:
+    """List available billing periods and customer accounts from CUR via Athena."""
+    loop = asyncio.get_event_loop()
+    return await loop.run_in_executor(None, _list_customer_reports)
+
+
+@app.get("/customer-reports/download")
+@tracer.capture_method
+async def download_customer_report(billing_period: str, account_id: str | None = None):
+    """Download CUR data as CSV via Athena query, optionally filtered by customer account."""
+    loop = asyncio.get_event_loop()
+    s3_uri = await loop.run_in_executor(None, _generate_customer_csv, billing_period, account_id)
+
+    # Stream the CSV from S3
+    bucket = s3_uri.split("/")[2]
+    key = "/".join(s3_uri.split("/")[3:])
+    s3 = _boto_session().client("s3")
+    resp = s3.get_object(Bucket=bucket, Key=key)
+
+    filename = f"cur-{billing_period}"
+    if account_id:
+        filename += f"-{account_id}"
+    return RawStreamingResponse(
+        resp["Body"],
+        media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="{filename}.csv"'},
+    )
 
 
 if __name__ == "__main__":

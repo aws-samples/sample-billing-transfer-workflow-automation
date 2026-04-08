@@ -38,7 +38,10 @@
         "billingconductor:ListPricingRules",
         "billingconductor:ListPricingPlans",
         "billingconductor:ListPricingRulesAssociatedToPricingPlan",
-        "billingconductor:ListPricingPlansAssociatedWithPricingRule"
+        "billingconductor:ListPricingPlansAssociatedWithPricingRule",
+        "billingconductor:CreateCustomLineItem",
+        "billingconductor:UpdateCustomLineItem",
+        "billingconductor:DeleteCustomLineItem"
       ],
       "Resource": "*"
     },
@@ -87,6 +90,32 @@
         "athena:GetWorkGroup"
       ],
       "Resource": "*"
+    },
+    {
+      "Sid": "GlueForAthena",
+      "Effect": "Allow",
+      "Action": [
+        "glue:GetDatabase",
+        "glue:GetTable",
+        "glue:GetPartitions",
+        "glue:GetPartition",
+        "glue:BatchGetPartition"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "AthenaResultsBucket",
+      "Effect": "Allow",
+      "Action": [
+        "s3:GetObject",
+        "s3:PutObject",
+        "s3:GetBucketLocation",
+        "s3:ListBucket"
+      ],
+      "Resource": [
+        "arn:aws:s3:::billing-portal-athena-results-*",
+        "arn:aws:s3:::billing-portal-athena-results-*/*"
+      ]
     },
     {
       "Sid": "Pricing",
@@ -146,6 +175,35 @@
         "billing:List*"
       ],
       "Resource": "*"
+    },
+    {
+      "Sid": "DataExports",
+      "Effect": "Allow",
+      "Action": [
+        "bcm-data-exports:ListExports",
+        "bcm-data-exports:GetExport",
+        "bcm-data-exports:CreateExport",
+        "bcm-data-exports:DeleteExport",
+        "bcm-data-exports:UpdateExport",
+        "bcm-data-exports:ListExecutions",
+        "bcm-data-exports:GetExecution",
+        "bcm-data-exports:ListTables",
+        "bcm-data-exports:GetTable"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "CurS3Delivery",
+      "Effect": "Allow",
+      "Action": [
+        "s3:PutObject",
+        "s3:GetBucketPolicy",
+        "s3:GetBucketLocation"
+      ],
+      "Resource": [
+        "arn:aws:s3:::billing-portal-cur-*",
+        "arn:aws:s3:::billing-portal-cur-*/*"
+      ]
     },
     {
       "Sid": "BedrockForChat",

@@ -114,6 +114,7 @@ const AppLayout: React.FC<React.PropsWithChildren> = ({ children }) => {
                 text: 'Overview',
                 items: [{ text: 'Dashboard', type: 'link', href: '/' }],
               },
+              { type: 'divider' },
               {
                 type: 'section',
                 text: 'Billing Management',
@@ -123,8 +124,31 @@ const AppLayout: React.FC<React.PropsWithChildren> = ({ children }) => {
                     type: 'link',
                     href: '/partner-dashboard',
                   },
+                  {
+                    text: 'Pro Forma Gap Analysis',
+                    type: 'link',
+                    href: '/gap-analysis',
+                  },
                 ],
               },
+              { type: 'divider' },
+              {
+                type: 'section',
+                text: 'Data & Reports',
+                items: [
+                  {
+                    text: 'CUR Export Manager',
+                    type: 'link',
+                    href: '/cur-manager',
+                  },
+                  {
+                    text: 'Customer Reports',
+                    type: 'link',
+                    href: '/customer-reports',
+                  },
+                ],
+              },
+              { type: 'divider' },
               {
                 type: 'section',
                 text: 'Tools',

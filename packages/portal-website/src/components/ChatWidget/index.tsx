@@ -255,7 +255,7 @@ export default function ChatWidget() {
                   value={input}
                   onChange={({ detail }) => setInput(detail.value)}
                   onKeyDown={handleKey as any}
-                  placeholder="Ask a question..."
+                  placeholder="Ask me anything — costs, billing groups, pricing, credits..."
                   rows={1}
                   disabled={isLoading}
                 />

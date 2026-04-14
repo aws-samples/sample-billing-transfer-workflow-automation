@@ -1,142 +1,127 @@
-# billing-partner-portal
+# Billing Partner Portal
 
-✨ Your new, shiny [Nx workspace](https://nx.dev) has been successfully created! ✨.
+An operational dashboard for AWS Distributors and Partners managing billing transfers across multiple downstream customers. Replaces manual AWS console workflows with automated tooling for margin analysis, credit visibility, CUR management, and pro forma gap remediation.
 
-[Learn more about this workspace setup and the @aws/nx-plugin](https://awslabs.github.io/nx-plugin-for-aws). Now, let's get you up to speed!
+## The Problem
 
-## Install Nx Console
+When an AWS Partner uses [Billing Transfer](https://docs.aws.amazon.com/awsaccountbilling/latest/aboutv2/orgs_transfer_billing.html) to manage a customer's consolidated bill, several operational challenges emerge:
 
-Nx Console is an editor extension that enriches your developer experience. It lets you run tasks, generate code, and improves code autocompletion in your IDE. It is available for VSCode and IntelliJ.
+1. **Credit Invisibility** — Bill-source accounts lose access to the Credits page and MAP 2.0 dashboard. Customers can't see how many credits they've used or what their balance is. (AWS Billing User Guide §334)
 
-[Install Nx Console &raquo;](https://nx.dev/getting-started/editor-setup?utm_source=nx_project&utm_medium=readme&utm_campaign=nx_projects)
+2. **Pro Forma Gaps** — Billing Conductor excludes support charges, credits, and refunds from the customer's Showback view by design. Partners must manually create Custom Line Items every month for every customer.
 
-## Available generators
+3. **CUR Breakage** — After billing transfer activation, existing Cost and Usage Report configurations go `UNHEALTHY`. Partners must manually reconfigure each one — entering a 113-column SQL query, selecting the correct billing view ARN, and disabling Split Cost Allocation.
 
-The following list of generators are what is currently available in the `@aws/nx-plugin`:
+4. **No Per-Customer Reports** — CUR files are multi-gigabyte Parquet files covering all customers. A distributor with 1000 customers can't download the raw file and filter in Excel.
 
-- **connection**: Integrates a source project with a target project
+5. **No Unified View** — Margin analysis requires cross-referencing My View and Showback data across multiple billing groups in separate console pages.
 
-- **license**: Add LICENSE files and configure source code licence headers
+## Architecture
 
-- **py#fast-api**: Generates a FastAPI Python project
-
-- **py#lambda-function**: Adds a lambda function to a python project
-
-- **py#mcp-server**: Generate a Python Model Context Protocol (MCP) server for providing context to Large Language Models
-
-- **py#project**: Generates a Python project
-
-- **py#strands-agent**: Add a Strands Agent to a Python project
-
-- **terraform#project**: Generates a Terraform project
-
-- **ts#infra**: Generates a cdk application
-
-- **ts#lambda-function**: Generate a TypeScript lambda function
-
-- **ts#mcp-server**: Generate a TypeScript Model Context Protocol (MCP) server for providing context to Large Language Models
-
-- **ts#nx-generator**: Generator for adding an Nx Generator to an existing TypeScript project
-
-- **ts#nx-plugin**: Generate an Nx Plugin of your own! Build custom generators automatically made available for AI vibe-coding via MCP
-
-- **ts#project**: Generates a TypeScript project
-
-- **ts#react-website**: Generates a React static website
-
-- **ts#react-website#auth**: Adds auth to an existing React website
-
-- **ts#smithy-api**: Create an API using Smithy and the Smithy TypeScript Server SDK
-
-- **ts#strands-agent**: Add a Strands Agent to a TypeScript project
-
-- **ts#trpc-api**: creates a trpc backend
-
-You also have the option of using additional [commmunity plugins](https://nx.dev/plugin-registry) as needed.
-
-## Invoking a generator
-
-```sh
-pnpm exec nx g @aws/nx-plugin:<generator-name>
+```
+┌─────────────────────────────────────────────────────────────────────┐
+│                        React Frontend (Vite)                        │
+│  Cloudscape Design System · TanStack Router · TanStack Query        │
+│  Tailwind CSS · OIDC Auth (Cognito)                                 │
+├─────────────────────────────────────────────────────────────────────┤
+│                        FastAPI Backend                               │
+│  /dashboard · /transfer-dashboard · /billing-conductor              │
+│  /finops · /gap-analysis · /credit-tracker                          │
+│  /cur-manager · /customer-reports · /chat                           │
+├──────────────────┬──────────────────┬───────────────────────────────┤
+│   MCP Server     │  Strands Agents  │  Direct AWS SDK (boto3)       │
+│   (stdio)        │  (Bedrock Claude)│                               │
+│                  │                  │  · Billing Conductor API       │
+│  · cost-explorer │  · Billing Cost  │  · BCM Data Exports API       │
+│  · list-billing- │  · Transfer KB   │  · Athena (CUR queries)       │
+│    groups        │  · AWS Knowledge │  · S3 (CUR Parquet files)     │
+│  · cost-reports  │                  │                               │
+│  · custom-line-  │                  │                               │
+│    items         │                  │                               │
+│  · cost-anomaly  │                  │                               │
+│  · budgets       │                  │                               │
+└──────────────────┴──────────────────┴───────────────────────────────┘
 ```
 
-Alternatively you can use the Nx IDE plugin to invoke your generators.
+The backend uses the [AWS Billing & Cost Management MCP Server](https://awslabs.github.io/mcp/) for read operations (cost data, billing groups, pricing plans) and direct boto3 calls for write operations (creating CUR exports, Custom Line Items) and services not yet in MCP (Athena, BCM Data Exports).
 
-Refer to the [full documentation](https://awslabs.github.io/nx-plugin-for-aws) for additional guidance for each generator.
+### Tech Stack
 
-## Common tasks
+| Layer | Technology |
+|-------|-----------|
+| Frontend | React 19, Vite 7, Cloudscape Design System, TanStack Router + Query, Tailwind CSS 4 |
+| Backend | Python 3.12, FastAPI, Pydantic |
+| AI | Strands Agents, Amazon Bedrock (Claude / Nova Pro), MCP protocol |
+| Infrastructure | AWS CDK (TypeScript), Nx 22 monorepo, pnpm |
+| AWS Services | Billing Conductor, Cost Explorer, BCM Data Exports, Athena, S3, Cognito |
 
-### Build a single project
+## Features
 
-```sh
-pnpm exec nx build <project-name>
+### Dashboard (`/`)
+
+Executive overview with KPIs (current month spend, pro forma revenue, margin, active transfers), billing group cards, monthly cost trend chart, and spend-by-service breakdown.
+
+### Billing Transfer Overview (`/partner-dashboard`)
+
+**Margin Analysis** — Per-account P&L comparing AWS Cost (My View) vs Pro Forma (Showback) with margin percentages. Grouped bar chart visualization.
+
+**Pro Forma Coverage** — Health check per billing group: are support charges modeled? Credits modeled? CUR configured?
+
+**Credit Tracker** — Solves the MAP 2.0 / credit invisibility problem. Shows per-billing-group credit amounts from the bill-transfer account's My View, which credits have been modeled as Billing Conductor CLIs, and which are still invisible to customers. One-click "Model as CLI" to create the Custom Line Item. Includes demo mode for simulated MAP credits.
+
+**Financial Operations** — Credits applied, cost anomalies, active budgets with utilization alerts, 6-month margin trend.
+
+**Pricing Configuration** — Billing Conductor pricing plans with expandable rules showing markup/discount percentages per service.
+
+**Custom Line Items** — All recurring charges and credits applied via Billing Conductor.
+
+### Pro Forma Gap Analysis (`/gap-analysis`)
+
+**Margin Analysis** — Automated detection of support charges and credits in My View that aren't modeled in Showback. Coverage progress bar, per-billing-group gap details, and one-click fix with a review modal where the distributor can adjust names, descriptions, types, and amounts before creating Custom Line Items. Demo mode available.
+
+**Reseller Commission** — Apply a standard percentage-based commission (5–25%) to selected billing groups. Creates a recurring FEE Custom Line Item in Billing Conductor using percentage-based pricing. Select billing groups from the table, pick a rate, and apply in one click.
+
+### CUR Export Manager (`/cur-manager`)
+
+One-click creation of Cost and Usage Report exports with the correct column list, billing view ARN, Split Cost Allocation disabled, and Parquet format. Health monitoring for existing exports. Batch "Create all missing exports" for billing groups without coverage.
+
+### Customer Reports (`/customer-reports`)
+
+Athena-powered per-customer CSV downloads from CUR 2.0 Parquet data. Searchable, paginated table of customer accounts per billing period. The server never loads raw data — Athena does the filtering, scaling to thousands of customers.
+
+### Billing Assistant (`/chat`)
+
+Natural language queries against real billing data. Floating chat widget on every page plus a full-page view. Three specialist Strands agents: Billing Cost (calls MCP tools), Transfer Billing Knowledge (AWS docs), and AWS Knowledge (general).
+
+## Project Structure
+
+```
+packages/
+├── portal-website/     React frontend (Cloudscape, TanStack Router)
+├── billing_api/        FastAPI backend (MCP tools, boto3, Athena)
+├── agents/             Strands multi-agent orchestrator (Bedrock)
+├── infra/              AWS CDK infrastructure
+└── common/             Shared CDK constructs
 ```
 
-### Build all projects
+## Getting Started
 
-```sh
-pnpm exec nx run-many --target build --all
-# or
-pnpm run build
+```bash
+# Install dependencies
+pnpm install
+
+# Federate credentials (bill receiver account)
+ada credentials update --profile tb-dp-cli --account 793332877332 --role Admin --provider isengard
+
+# Start backend + frontend
+pnpm nx run @billing-partner-portal/portal-website:serve-local --skip-nx-cache
+
+# Open http://localhost:4200
 ```
 
-### Run arbitrary task
+## Documentation
 
-```sh
-pnpm exec nx <target> <project-name>
-```
-
-### Lint (and fix) all projects
-
-```sh
-pnpm exec nx run-many --target lint --configuration=fix --all
-# or
-pnpm run lint
-```
-
-## Test all projects (and update snapshots)
-
-```sh
-pnpm exec nx run-many --target test --all --update
-```
-
-These targets are either [inferred automatically](https://nx.dev/concepts/inferred-tasks?utm_source=nx_project&utm_medium=readme&utm_campaign=nx_projects) or defined in the `project.json` or `package.json` files.
-
-[More about running tasks in the Nx docs &raquo;](https://nx.dev/features/run-tasks?utm_source=nx_project&utm_medium=readme&utm_campaign=nx_projects)
-
-## Keep TypeScript project references up to date
-
-Nx automatically updates TypeScript [project references](https://www.typescriptlang.org/docs/handbook/project-references.html) in `tsconfig.json` files to ensure they remain accurate based on your project dependencies (`import` statements). This sync is automatically done when running tasks such as `build`, which require updated references to function correctly.
-
-To manually trigger the process to sync the project graph dependencies information to the TypeScript project references, run the following command:
-
-```sh
-pnpm exec nx sync
-```
-
-You can enforce that the TypeScript project references are always in the correct state when running in CI by adding a step to your CI job configuration that runs the following command:
-
-```sh
-pnpm exec nx sync:check
-```
-
-[Learn more about nx sync](https://nx.dev/reference/nx-commands#sync)
-
-## Set up CI!
-
-Use the following command to configure a CI workflow for your workspace:
-
-```sh
-pnpm exec nx g ci-workflow
-```
-
-[Learn more about Nx on CI](https://nx.dev/ci/intro/ci-with-nx#ready-get-started-with-your-provider?utm_source=nx_project&utm_medium=readme&utm_campaign=nx_projects)
-
-## Useful links
-
-Learn more:
-
-- [@aws/nx-plugin quick-start](https://awslabs.github.io/nx-plugin-for-aws/en/get_started/quick-start/)
-- [@aws/nx-plugin AI dungeon game](https://awslabs.github.io/nx-plugin-for-aws/en/get_started/tutorials/dungeon-game/overview/)
-- [What are Nx plugins?](https://nx.dev/concepts/nx-plugins?utm_source=nx_project&utm_medium=readme&utm_campaign=nx_projects)
-- [Learn about Nx on CI](https://nx.dev/ci/intro/ci-with-nx?utm_source=nx_project&utm_medium=readme&utm_campaign=nx_projects)
+- [Project Status & Backlog](docs/PROJECT_STATUS.md)
+- [Demo Script](docs/DEMO_SCRIPT.md)
+- [CUR Export Manager Technical Docs](docs/CUR_EXPORT_MANAGER.md)
+- [AWS Billing Transfer Documentation](https://docs.aws.amazon.com/awsaccountbilling/latest/aboutv2/orgs_transfer_billing.html)

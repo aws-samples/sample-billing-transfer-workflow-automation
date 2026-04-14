@@ -14,6 +14,9 @@ import {
   Tabs,
   Badge,
   ExpandableSection,
+  Button,
+  Alert,
+  Flashbar,
 } from '@cloudscape-design/components';
 import { createFileRoute } from '@tanstack/react-router';
 import { useBillingApiClient } from '../hooks/useBillingApiClient';
@@ -102,6 +105,24 @@ interface FinOpsData {
   anomalyCount: number;
 }
 
+interface CreditBillingGroup {
+  billingGroupName: string;
+  billingGroupArn: string;
+  primaryAccountId: string;
+  creditAmount: string;
+  cliModeledAmount: string;
+  unmodeledAmount: string;
+  isModeled: boolean;
+}
+
+interface CreditTrackerData {
+  billingGroups: CreditBillingGroup[];
+  totalCredits: string;
+  totalModeled: string;
+  totalUnmodeled: string;
+  billingPeriod: string;
+}
+
 export const Route = createFileRoute('/partner-dashboard')({
   component: PartnerDashboard,
 });
@@ -157,6 +178,10 @@ function PartnerDashboard() {
   const [conductorData, setConductorData] =
     useState<BillingConductorData | null>(null);
   const [finOps, setFinOps] = useState<FinOpsData | null>(null);
+  const [creditTracker, setCreditTracker] = useState<CreditTrackerData | null>(null);
+  const [creditFixing, setCreditFixing] = useState(false);
+  const [creditFlash, setCreditFlash] = useState<any[]>([]);
+  const [creditDemo, setCreditDemo] = useState(false);
   const [loading, setLoading] = useState(true);
   const [transferLoading, setTransferLoading] = useState(true);
   const [, setConductorLoading] = useState(true);
@@ -275,10 +300,34 @@ function PartnerDashboard() {
       })
       .catch(() => {});
 
+    // Fetch credit tracker data
+    fetch(`${apiBase}/credit-tracker${creditDemo ? '?demo=true' : ''}`)
+      .then((r) => r.json())
+      .then((json) => {
+        if (!cancelled) {
+          setCreditTracker({
+            billingGroups: (json.billing_groups ?? []).map((bg: any) => ({
+              billingGroupName: bg.billing_group_name,
+              billingGroupArn: bg.billing_group_arn,
+              primaryAccountId: bg.primary_account_id,
+              creditAmount: bg.credit_amount,
+              cliModeledAmount: bg.cli_modeled_amount,
+              unmodeledAmount: bg.unmodeled_amount,
+              isModeled: bg.is_modeled,
+            })),
+            totalCredits: json.total_credits ?? '0.00',
+            totalModeled: json.total_modeled ?? '0.00',
+            totalUnmodeled: json.total_unmodeled ?? '0.00',
+            billingPeriod: json.billing_period ?? '',
+          });
+        }
+      })
+      .catch(() => {});
+
     return () => {
       cancelled = true;
     };
-  }, [client]);
+  }, [client, creditDemo]);
 
   const pieData =
     data?.serviceCosts?.map((s) => ({
@@ -559,6 +608,160 @@ function PartnerDashboard() {
               variant="container"
               stripedRows
             />
+          </Container>
+        )}
+
+        {/* Credit Tracker */}
+        {creditTracker && (
+          <Container
+            header={
+              <Header
+                variant="h2"
+                description={`Credit visibility for bill-source accounts — ${creditTracker.billingPeriod || 'current period'}. After billing transfer, customers lose access to the Credits page and MAP dashboard. Use Billing Conductor CLIs to model credits into pro forma artifacts.`}
+                actions={
+                  <Button variant={creditDemo ? 'primary' : 'normal'} onClick={() => setCreditDemo(!creditDemo)}>
+                    {creditDemo ? 'Demo mode ON' : 'Demo mode'}
+                  </Button>
+                }
+              >
+                Credit Tracker
+              </Header>
+            }
+          >
+            <SpaceBetween size="l">
+              <Flashbar items={creditFlash} />
+              <Alert type="info">
+                Bill-source accounts cannot view credits or MAP balances after billing transfer (AWS Billing User Guide §334).
+                Model credits as Custom Line Items so they appear in customer Showback views.
+              </Alert>
+              <ColumnLayout columns={3} variant="text-grid">
+                <div>
+                  <Box variant="small" color="text-body-secondary">Total Credits (My View)</Box>
+                  <Box variant="h2">{fmt(creditTracker.totalCredits)}</Box>
+                </div>
+                <div>
+                  <Box variant="small" color="text-body-secondary">Modeled via CLI</Box>
+                  <Box variant="h2" color="text-status-success">{fmt(creditTracker.totalModeled)}</Box>
+                </div>
+                <div>
+                  <Box variant="small" color="text-body-secondary">Unmodeled (not visible to customers)</Box>
+                  <Box variant="h2" color={parseFloat(creditTracker.totalUnmodeled) > 0 ? 'text-status-error' : 'text-status-success'}>
+                    {fmt(creditTracker.totalUnmodeled)}
+                  </Box>
+                </div>
+              </ColumnLayout>
+              <Table
+                columnDefinitions={[
+                  {
+                    id: 'bg',
+                    header: 'Billing Group',
+                    cell: (item: CreditBillingGroup) => <Box fontWeight="bold">{item.billingGroupName}</Box>,
+                    width: 200,
+                  },
+                  {
+                    id: 'account',
+                    header: 'Account',
+                    cell: (item: CreditBillingGroup) => <Box variant="code">{item.primaryAccountId}</Box>,
+                    width: 150,
+                  },
+                  {
+                    id: 'credits',
+                    header: 'Credits (My View)',
+                    cell: (item: CreditBillingGroup) => fmt(item.creditAmount),
+                    width: 140,
+                  },
+                  {
+                    id: 'modeled',
+                    header: 'CLI Modeled',
+                    cell: (item: CreditBillingGroup) => fmt(item.cliModeledAmount),
+                    width: 130,
+                  },
+                  {
+                    id: 'status',
+                    header: 'Status',
+                    cell: (item: CreditBillingGroup) =>
+                      item.isModeled ? (
+                        <Badge color="green">Visible to customer</Badge>
+                      ) : (
+                        <Badge color="red">Not visible — ${item.unmodeledAmount} unmodeled</Badge>
+                      ),
+                    width: 220,
+                  },
+                  {
+                    id: 'action',
+                    header: '',
+                    cell: (item: CreditBillingGroup) =>
+                      !item.isModeled && parseFloat(item.unmodeledAmount) > 0.01 ? (
+                        <Button
+                          variant="inline-link"
+                          loading={creditFixing}
+                          onClick={async () => {
+                            setCreditFixing(true);
+                            try {
+                              const resp = await fetch(`${apiBase}/gap-analysis/apply`, {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({
+                                  clis: [{
+                                    name: `Credit-${item.billingGroupName}`,
+                                    description: `AWS credits pass-through for ${item.billingGroupName}`,
+                                    billing_group_arn: item.billingGroupArn,
+                                    charge_type: 'CREDIT',
+                                    flat_amount: -Math.abs(parseFloat(item.unmodeledAmount)),
+                                  }],
+                                }),
+                              });
+                              const result = await resp.json();
+                              setCreditFlash([{
+                                type: result.failed?.length ? 'warning' : 'success',
+                                content: result.message,
+                                dismissible: true,
+                                onDismiss: () => setCreditFlash([]),
+                                id: Date.now().toString(),
+                              }]);
+                              // Refresh credit tracker
+                              const r2 = await fetch(`${apiBase}/credit-tracker${creditDemo ? '?demo=true' : ''}`);
+                              const json = await r2.json();
+                              setCreditTracker({
+                                billingGroups: (json.billing_groups ?? []).map((bg: any) => ({
+                                  billingGroupName: bg.billing_group_name,
+                                  billingGroupArn: bg.billing_group_arn,
+                                  primaryAccountId: bg.primary_account_id,
+                                  creditAmount: bg.credit_amount,
+                                  cliModeledAmount: bg.cli_modeled_amount,
+                                  unmodeledAmount: bg.unmodeled_amount,
+                                  isModeled: bg.is_modeled,
+                                })),
+                                totalCredits: json.total_credits ?? '0.00',
+                                totalModeled: json.total_modeled ?? '0.00',
+                                totalUnmodeled: json.total_unmodeled ?? '0.00',
+                                billingPeriod: json.billing_period ?? '',
+                              });
+                            } catch (e: any) {
+                              setCreditFlash([{
+                                type: 'error',
+                                content: `Failed: ${e.message}`,
+                                dismissible: true,
+                                onDismiss: () => setCreditFlash([]),
+                                id: Date.now().toString(),
+                              }]);
+                            } finally {
+                              setCreditFixing(false);
+                            }
+                          }}
+                        >
+                          Model as CLI
+                        </Button>
+                      ) : null,
+                    width: 120,
+                  },
+                ]}
+                items={creditTracker.billingGroups}
+                sortingDisabled
+                variant="embedded"
+                stripedRows
+              />
+            </SpaceBetween>
           </Container>
         )}
 

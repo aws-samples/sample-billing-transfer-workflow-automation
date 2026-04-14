@@ -29,22 +29,20 @@ interface ChatMessage {
 
 const SUGGESTIONS = [
   {
-    title: 'Cost Breakdown',
-    description: 'Show me cost breakdown by service for the last 3 months',
+    title: '💰 Costs & Spend',
+    description: 'What is my current month spend and how does it compare to last month?',
   },
   {
-    title: 'Billing Groups',
-    description: 'List all my billing groups and their account associations',
+    title: '📋 Billing Groups',
+    description: 'Show me all billing groups with their margins and pro forma costs',
   },
   {
-    title: 'Billing Transfer',
-    description:
-      'How does billing transfer work between partner and customer accounts?',
+    title: '🔄 Transfer Billing',
+    description: 'Explain how showback pricing works and what gaps exist in pro forma data',
   },
   {
-    title: 'Optimization',
-    description:
-      'What savings plans or reserved instance recommendations do you have?',
+    title: '📊 Pricing & Credits',
+    description: 'What pricing plans and custom line items are configured for my customers?',
   },
 ];
 
@@ -313,8 +311,8 @@ function ChatPage() {
                   How can I help with your billing?
                 </Box>
                 <Box color="text-body-secondary" textAlign="center">
-                  I can analyze real cost data, billing groups, pricing plans,
-                  and provide optimization recommendations.
+                  I can query your real billing data — costs, billing groups, margins,
+                  pricing plans, credits, billing transfer details, and more.
                 </Box>
               </SpaceBetween>
               <div style={{ width: '100%', maxWidth: '800px' }}>
@@ -434,7 +432,7 @@ function ChatPage() {
                 value={input}
                 onChange={({ detail }) => setInput(detail.value)}
                 onKeyDown={handleKeyDown as any}
-                placeholder="Ask about costs, billing groups, pricing plans, optimization..."
+                placeholder="Ask me anything — costs, billing groups, pricing plans, credits, billing transfer, margins..."
                 rows={2}
                 disabled={isLoading}
               />

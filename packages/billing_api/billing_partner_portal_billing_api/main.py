@@ -658,6 +658,8 @@ async def chat(input: ChatInput) -> JsonStreamingResponse:
                     text = "".join(item.get("text", "") if isinstance(item, dict) else str(item) for item in msg)
                 else:
                     text = str(msg)
+                import re
+                text = re.sub(r'</?thinking>.*?(?:</thinking>|$)', '', text, flags=re.DOTALL).strip()
                 yield StreamChunk(content=text, chunk_type="text")
 
             yield StreamChunk(content="", chunk_type="done")
@@ -951,6 +953,195 @@ async def apply_clis(input: ApplyAllClisInput) -> ApplyAllClisResult:
     """Create custom line items in Billing Conductor to close pro forma gaps."""
     loop = asyncio.get_event_loop()
     return await loop.run_in_executor(None, _apply_all_clis, input)
+
+
+# ── Reseller Commission ─────────────────────────────────────────────────────
+
+
+class CommissionInput(BaseModel):
+    billing_group_arn: str
+    billing_group_name: str
+    percentage: float  # e.g. 10.0 for 10%
+
+
+class CommissionResult(BaseModel):
+    created: list[str]
+    failed: list[str]
+    message: str
+
+
+def _apply_commission(items: list[CommissionInput]) -> CommissionResult:
+    bc = _boto_session().client("billingconductor")
+    billing_period = datetime.now().strftime("%Y-%m")
+    created, failed = [], []
+    for item in items:
+        name = f"Commission-{item.billing_group_name}-{item.percentage}pct"
+        try:
+            bc.create_custom_line_item(
+                Name=name,
+                Description=f"{item.percentage}% reseller commission for {item.billing_group_name}",
+                BillingGroupArn=item.billing_group_arn,
+                BillingPeriodRange={"InclusiveStartBillingPeriod": billing_period},
+                ChargeDetails={
+                    "Type": "FEE",
+                    "Percentage": {"PercentageValue": item.percentage},
+                },
+            )
+            created.append(name)
+        except Exception as e:
+            logger.error(f"commission error: {e}")
+            failed.append(f"{name}: {e}")
+    msg = f"Created {len(created)} commission CLI(s)"
+    if failed:
+        msg += f", {len(failed)} failed"
+    return CommissionResult(created=created, failed=failed, message=msg)
+
+
+@app.post("/commission/apply")
+@tracer.capture_method
+async def apply_commission(items: list[CommissionInput]) -> CommissionResult:
+    """Create percentage-based FEE CLIs as reseller commission."""
+    loop = asyncio.get_event_loop()
+    return await loop.run_in_executor(None, _apply_commission, items)
+
+
+# ── Credit Tracker ───────────────────────────────────────────────────────────
+
+
+class CreditBillingGroup(BaseModel):
+    billing_group_name: str
+    billing_group_arn: str
+    primary_account_id: str
+    credit_amount: str
+    cli_modeled_amount: str
+    unmodeled_amount: str
+    is_modeled: bool
+
+
+class CreditTrackerData(BaseModel):
+    billing_groups: list[CreditBillingGroup]
+    total_credits: str
+    total_modeled: str
+    total_unmodeled: str
+    billing_period: str
+
+
+def _fetch_credit_tracker() -> CreditTrackerData:
+    """Per-billing-group credit visibility with CLI modeling status."""
+    client = _build_mcp_client()
+    with client:
+        billing_groups = _fetch_billing_groups(client)
+        bg_map = {bg.arn: bg for bg in billing_groups}
+
+        # Get cost reports for proportional allocation
+        cost_reports = _call_tool(client, "list-billing-group-cost-reports")
+        reports = cost_reports.get("data", {}).get("billing_group_cost_reports", [])
+        now = datetime.now()
+        billing_period = now.strftime("%Y-%m")
+        if all(float(r.get("aws_cost", 0)) == 0 for r in reports):
+            prev = (now.replace(day=1) - timedelta(days=1)).strftime("%Y-%m")
+            cost_reports = _call_tool(client, "list-billing-group-cost-reports", {"billing_period": prev})
+            reports = cost_reports.get("data", {}).get("billing_group_cost_reports", [])
+            billing_period = prev
+
+        # Total credits from My View
+        prev_start = (now.replace(day=1) - timedelta(days=1)).replace(day=1).strftime("%Y-%m-%d")
+        month_start = now.replace(day=1).strftime("%Y-%m-%d")
+        credit_total = 0.0
+        try:
+            r = _call_tool(client, "cost-explorer", {
+                "operation": "getCostAndUsage",
+                "start_date": prev_start,
+                "end_date": month_start,
+                "granularity": "MONTHLY",
+                "metrics": '["UnblendedCost"]',
+                "filter": '{"Dimensions": {"Key": "RECORD_TYPE", "Values": ["Credit", "Refund"]}}',
+            })
+            results = _extract_results_by_time(r)
+            if results:
+                amt = float(results[0].get("Total", {}).get("UnblendedCost", {}).get("Amount", "0"))
+                credit_total = abs(amt)
+        except Exception as e:
+            logger.warning(f"credit_tracker credit fetch error: {e}")
+
+        # Existing credit CLIs
+        cli_raw = _call_tool(client, "list-custom-line-items")
+        all_clis = cli_raw.get("data", {}).get("custom_line_items", [])
+
+    # Allocate credits proportionally and check CLI coverage
+    total_aws = sum(float(r.get("aws_cost", 0)) for r in reports)
+    total_modeled = 0.0
+    total_unmodeled = 0.0
+    bg_results = []
+
+    for r in reports:
+        arn = r.get("arn", "")
+        bg = bg_map.get(arn)
+        if not bg:
+            continue
+
+        aws_cost = float(r.get("aws_cost", 0))
+        share = aws_cost / total_aws if total_aws > 0 else 0
+        bg_credits = credit_total * share
+
+        # Sum credit CLIs for this billing group
+        bg_clis = [c for c in all_clis if c.get("billing_group_arn") == arn]
+        cli_credit_total = sum(
+            abs(float(c.get("charge_details", {}).get("flat", {}).get("charge_value", 0)))
+            for c in bg_clis
+            if c.get("charge_details", {}).get("type") == "CREDIT"
+            or "credit" in c.get("name", "").lower()
+        )
+
+        unmodeled = max(bg_credits - cli_credit_total, 0)
+        total_modeled += cli_credit_total
+        total_unmodeled += unmodeled
+
+        bg_results.append(CreditBillingGroup(
+            billing_group_name=bg.name,
+            billing_group_arn=arn,
+            primary_account_id=bg.primary_account_id,
+            credit_amount=f"{bg_credits:.2f}",
+            cli_modeled_amount=f"{cli_credit_total:.2f}",
+            unmodeled_amount=f"{unmodeled:.2f}",
+            is_modeled=unmodeled < 0.01,
+        ))
+
+    return CreditTrackerData(
+        billing_groups=bg_results,
+        total_credits=f"{credit_total:.2f}",
+        total_modeled=f"{total_modeled:.2f}",
+        total_unmodeled=f"{total_unmodeled:.2f}",
+        billing_period=billing_period,
+    )
+
+
+@app.get("/credit-tracker")
+@tracer.capture_method
+async def credit_tracker(demo: bool = False) -> CreditTrackerData:
+    """Per-billing-group credit visibility and CLI modeling status. Pass ?demo=true for simulated MAP credits."""
+    loop = asyncio.get_event_loop()
+    data = await loop.run_in_executor(None, _fetch_credit_tracker)
+    if demo:
+        total_credits = 0.0
+        total_modeled = 0.0
+        total_unmodeled = 0.0
+        for bg in data.billing_groups:
+            # Simulate MAP 2.0 credits proportional to cost
+            aws_cost = float(bg.credit_amount) if float(bg.credit_amount) > 0 else 150.0
+            map_credit = round(aws_cost * 0.25, 2)  # 25% MAP credit
+            existing_cli = float(bg.cli_modeled_amount)
+            unmodeled = round(max(map_credit - existing_cli, 0), 2)
+            bg.credit_amount = f"{map_credit:.2f}"
+            bg.unmodeled_amount = f"{unmodeled:.2f}"
+            bg.is_modeled = unmodeled < 0.01
+            total_credits += map_credit
+            total_modeled += existing_cli
+            total_unmodeled += unmodeled
+        data.total_credits = f"{total_credits:.2f}"
+        data.total_modeled = f"{total_modeled:.2f}"
+        data.total_unmodeled = f"{total_unmodeled:.2f}"
+    return data
 
 
 # ── CUR Export Manager ──────────────────────────────────────────────────────

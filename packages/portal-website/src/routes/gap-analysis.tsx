@@ -73,6 +73,10 @@ function GapAnalysisPage() {
   const [showReview, setShowReview] = useState(false);
   const [editableClis, setEditableClis] = useState<EditableCli[]>([]);
 
+  // Commission state
+  const [commissionRate, setCommissionRate] = useState<{ label: string; value: string }>({ label: '10%', value: '10' });
+  const [applyingCommission, setApplyingCommission] = useState(false);
+
   const fetchData = useCallback(async () => {
     setLoading(true);
     try {
@@ -257,6 +261,86 @@ function GapAnalysisPage() {
           AWS Billing Conductor excludes support charges, credits, and refunds from Showback by design.
           Select billing groups and click <strong>Fix selected</strong> to review and create Custom Line Items.
         </Alert>
+
+        <Container
+          header={
+            <Header
+              variant="h2"
+              description="Apply a standard percentage-based commission fee to selected billing groups. Creates a recurring FEE Custom Line Item in Billing Conductor."
+            >
+              Reseller Commission
+            </Header>
+          }
+        >
+          <SpaceBetween size="m">
+            <ColumnLayout columns={3}>
+              <FormField label="Commission rate">
+                <Select
+                  selectedOption={commissionRate}
+                  onChange={({ detail }) => setCommissionRate(detail.selectedOption as any)}
+                  options={[
+                    { label: '5%', value: '5' },
+                    { label: '10%', value: '10' },
+                    { label: '15%', value: '15' },
+                    { label: '20%', value: '20' },
+                    { label: '25%', value: '25' },
+                  ]}
+                />
+              </FormField>
+              <FormField label="Selected billing groups">
+                <Box variant="p" padding={{ top: 'xs' }}>
+                  {selectedItems.length > 0
+                    ? selectedItems.map(bg => bg.billingGroupName).join(', ')
+                    : 'Select billing groups from the table below'}
+                </Box>
+              </FormField>
+              <FormField label="&nbsp;">
+                <Button
+                  variant="primary"
+                  loading={applyingCommission}
+                  disabled={selectedItems.length === 0}
+                  onClick={async () => {
+                    setApplyingCommission(true);
+                    try {
+                      const resp = await fetch(`${apiBase}/commission/apply`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(
+                          selectedItems.map(bg => ({
+                            billing_group_arn: bg.billingGroupArn,
+                            billing_group_name: bg.billingGroupName,
+                            percentage: parseFloat(commissionRate.value),
+                          }))
+                        ),
+                      });
+                      const result = await resp.json();
+                      setFlashItems([{
+                        type: result.failed?.length ? 'warning' : 'success',
+                        content: result.message,
+                        dismissible: true,
+                        onDismiss: () => setFlashItems([]),
+                        id: Date.now().toString(),
+                      }]);
+                      setSelectedItems([]);
+                    } catch (e: any) {
+                      setFlashItems([{
+                        type: 'error',
+                        content: `Commission failed: ${e.message}`,
+                        dismissible: true,
+                        onDismiss: () => setFlashItems([]),
+                        id: Date.now().toString(),
+                      }]);
+                    } finally {
+                      setApplyingCommission(false);
+                    }
+                  }}
+                >
+                  Apply {commissionRate.value}% to {selectedItems.length} group(s)
+                </Button>
+              </FormField>
+            </ColumnLayout>
+          </SpaceBetween>
+        </Container>
 
         <Table
           header={

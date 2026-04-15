@@ -71,38 +71,41 @@ const AppLayout: React.FC<React.PropsWithChildren> = ({ children }) => {
         },
       }}
     >
-      <TopNavigation
-        identity={{
-          href: '/',
-          title: Config.applicationName,
-          logo: {
-            src: Config.logo,
-          },
-        }}
-        utilities={[
-          {
-            type: 'menu-dropdown',
-            text: `${user?.profile?.['cognito:username']}`,
-            iconName: 'user-profile-active',
-            onItemClick: (e) => {
-              if (e.detail.id === 'signout') {
-                removeUser();
-                signoutRedirect({
-                  post_logout_redirect_uri: window.location.origin,
-                  extraQueryParams: {
-                    redirect_uri: window.location.origin,
-                    response_type: 'code',
-                  },
-                });
-                clearStaleState();
-              }
+      <div id="top-nav">
+        <TopNavigation
+          identity={{
+            href: '/',
+            title: Config.applicationName,
+            logo: {
+              src: Config.logo,
             },
-            items: [{ id: 'signout', text: 'Sign out' }],
-          },
-        ]}
-      />
+          }}
+          utilities={[
+            {
+              type: 'menu-dropdown',
+              text: `${user?.profile?.['cognito:username']}`,
+              iconName: 'user-profile-active',
+              onItemClick: (e) => {
+                if (e.detail.id === 'signout') {
+                  removeUser();
+                  signoutRedirect({
+                    post_logout_redirect_uri: window.location.origin,
+                    extraQueryParams: {
+                      redirect_uri: window.location.origin,
+                      response_type: 'code',
+                    },
+                  });
+                  clearStaleState();
+                }
+              },
+              items: [{ id: 'signout', text: 'Sign out' }],
+            },
+          ]}
+        />
+      </div>
       <CloudscapeAppLayout
         ref={appLayout}
+        headerSelector="#top-nav"
         navigation={
           <SideNavigation
             header={{ text: Config.applicationName, href: '/' }}
@@ -117,15 +120,15 @@ const AppLayout: React.FC<React.PropsWithChildren> = ({ children }) => {
               { type: 'divider' },
               {
                 type: 'section',
-                text: 'Billing Management',
+                text: 'Billing management',
                 items: [
                   {
-                    text: 'Billing Transfer',
+                    text: 'Billing transfer',
                     type: 'link',
                     href: '/partner-dashboard',
                   },
                   {
-                    text: 'Pro Forma Gap Analysis',
+                    text: 'Pro forma gap analysis',
                     type: 'link',
                     href: '/gap-analysis',
                   },
@@ -134,15 +137,15 @@ const AppLayout: React.FC<React.PropsWithChildren> = ({ children }) => {
               { type: 'divider' },
               {
                 type: 'section',
-                text: 'Data & Reports',
+                text: 'Data & reports',
                 items: [
                   {
-                    text: 'CUR Export Manager',
+                    text: 'CUR export manager',
                     type: 'link',
                     href: '/cur-manager',
                   },
                   {
-                    text: 'Customer Reports',
+                    text: 'Customer reports',
                     type: 'link',
                     href: '/customer-reports',
                   },
@@ -154,7 +157,7 @@ const AppLayout: React.FC<React.PropsWithChildren> = ({ children }) => {
                 text: 'Tools',
                 items: [
                   {
-                    text: 'Billing Assistant',
+                    text: 'Billing assistant',
                     type: 'link',
                     href: '/chat',
                   },

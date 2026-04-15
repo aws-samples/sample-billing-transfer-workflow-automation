@@ -17,6 +17,9 @@ import {
   Button,
   Alert,
   Flashbar,
+  KeyValuePairs,
+  ProgressBar,
+  Link,
 } from '@cloudscape-design/components';
 import { createFileRoute } from '@tanstack/react-router';
 import { useBillingApiClient } from '../hooks/useBillingApiClient';
@@ -130,46 +133,6 @@ export const Route = createFileRoute('/partner-dashboard')({
 const fmt = (v: string) =>
   `$${parseFloat(v).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
-function KPI({
-  title,
-  value,
-  subtitle,
-  loading,
-  valueColor,
-}: {
-  title: string;
-  value: string;
-  subtitle?: string;
-  loading: boolean;
-  valueColor?:
-    | 'text-status-success'
-    | 'text-status-error'
-    | 'text-body-secondary';
-}) {
-  return (
-    <Container>
-      <SpaceBetween size="xxs">
-        <Box variant="small" color="text-body-secondary">
-          {title}
-        </Box>
-        <Box
-          variant="h1"
-          fontSize="display-l"
-          fontWeight="bold"
-          color={valueColor}
-        >
-          {loading ? <Spinner size="normal" /> : value}
-        </Box>
-        {subtitle && (
-          <Box variant="small" color="text-body-secondary">
-            {subtitle}
-          </Box>
-        )}
-      </SpaceBetween>
-    </Container>
-  );
-}
-
 function PartnerDashboard() {
   const client = useBillingApiClient();
   const [data, setData] = useState<DashboardData | null>(null);
@@ -178,7 +141,9 @@ function PartnerDashboard() {
   const [conductorData, setConductorData] =
     useState<BillingConductorData | null>(null);
   const [finOps, setFinOps] = useState<FinOpsData | null>(null);
-  const [creditTracker, setCreditTracker] = useState<CreditTrackerData | null>(null);
+  const [creditTracker, setCreditTracker] = useState<CreditTrackerData | null>(
+    null,
+  );
   const [creditFixing, setCreditFixing] = useState(false);
   const [creditFlash, setCreditFlash] = useState<any[]>([]);
   const [creditDemo, setCreditDemo] = useState(false);
@@ -358,44 +323,106 @@ function PartnerDashboard() {
         {error && <StatusIndicator type="error">{error}</StatusIndicator>}
 
         {/* KPIs */}
-        <ColumnLayout columns={4} variant="text-grid">
-          <KPI
-            title="AWS Cost (My View)"
-            value={transferData ? fmt(transferData.totalMyView) : '-'}
-            subtitle="Current billing period"
-            loading={transferLoading}
-          />
-          <KPI
-            title="Pro Forma (Showback)"
-            value={transferData ? fmt(transferData.totalShowback) : '-'}
-            subtitle="Charged to bill-source accounts"
-            loading={transferLoading}
-          />
-          <KPI
-            title="Margin"
-            value={transferData ? fmt(transferData.totalMargin) : '-'}
-            subtitle="My View − Showback"
-            loading={transferLoading}
-            valueColor={
-              transferData && parseFloat(transferData.totalMargin) >= 0
-                ? 'text-status-success'
-                : 'text-status-error'
-            }
-          />
-          <KPI
-            title="Active Transfers"
-            value={
-              transferData
-                ? String(
-                    transferData.transfers.filter((t) => t.status === 'ACTIVE')
-                      .length,
-                  )
-                : '-'
-            }
-            subtitle={`${data?.accountCount ?? 0} linked accounts`}
-            loading={transferLoading}
-          />
-        </ColumnLayout>
+        <Container>
+          <ColumnLayout columns={4} variant="text-grid">
+            <KeyValuePairs
+              items={[
+                {
+                  label: 'AWS cost (My View)',
+                  value: transferLoading ? (
+                    <Spinner />
+                  ) : (
+                    <Box variant="h1" fontSize="display-l" fontWeight="bold">
+                      {transferData ? fmt(transferData.totalMyView) : '—'}
+                    </Box>
+                  ),
+                },
+              ]}
+            />
+            <KeyValuePairs
+              items={[
+                {
+                  label: 'Pro forma (Showback)',
+                  value: transferLoading ? (
+                    <Spinner />
+                  ) : (
+                    <Box variant="h1" fontSize="display-l" fontWeight="bold">
+                      {transferData ? fmt(transferData.totalShowback) : '—'}
+                    </Box>
+                  ),
+                },
+              ]}
+            />
+            <KeyValuePairs
+              items={[
+                {
+                  label: 'Margin',
+                  value: transferLoading ? (
+                    <Spinner />
+                  ) : (
+                    <SpaceBetween size="xxs" direction="vertical">
+                      <Box
+                        variant="h1"
+                        fontSize="display-l"
+                        fontWeight="bold"
+                        color={
+                          transferData &&
+                          parseFloat(transferData.totalMargin) >= 0
+                            ? 'text-status-success'
+                            : 'text-status-error'
+                        }
+                      >
+                        {transferData ? fmt(transferData.totalMargin) : '—'}
+                      </Box>
+                      {transferData &&
+                        parseFloat(transferData.totalMyView) > 0 && (
+                          <StatusIndicator
+                            type={
+                              parseFloat(transferData.totalMargin) >= 0
+                                ? 'success'
+                                : 'error'
+                            }
+                          >
+                            {(
+                              (parseFloat(transferData.totalMargin) /
+                                parseFloat(transferData.totalMyView)) *
+                              100
+                            ).toFixed(1)}
+                            % margin rate
+                          </StatusIndicator>
+                        )}
+                    </SpaceBetween>
+                  ),
+                },
+              ]}
+            />
+            <KeyValuePairs
+              items={[
+                {
+                  label: 'Active transfers',
+                  value: transferLoading ? (
+                    <Spinner />
+                  ) : (
+                    <SpaceBetween size="xxs" direction="vertical">
+                      <Box variant="h1" fontSize="display-l" fontWeight="bold">
+                        {transferData
+                          ? String(
+                              transferData.transfers.filter(
+                                (t) => t.status === 'ACTIVE',
+                              ).length,
+                            )
+                          : '—'}
+                      </Box>
+                      <Box variant="small" color="text-body-secondary">
+                        {data?.accountCount ?? 0} linked accounts
+                      </Box>
+                    </SpaceBetween>
+                  ),
+                },
+              ]}
+            />
+          </ColumnLayout>
+        </Container>
 
         {/* Margin Analysis */}
         {transferData && transferData.accountCosts.length > 0 && (
@@ -442,7 +469,7 @@ function PartnerDashboard() {
                 columnDefinitions={[
                   {
                     id: 'name',
-                    header: 'Bill-Source Account',
+                    header: 'Billing group',
                     cell: (item) => (
                       <Box fontWeight="bold">{item.accountName}</Box>
                     ),
@@ -450,33 +477,38 @@ function PartnerDashboard() {
                   },
                   {
                     id: 'account',
-                    header: 'Account ID',
-                    cell: (item) => <Box variant="code">{item.accountId}</Box>,
-                    width: 150,
+                    header: 'Account',
+                    cell: (item) => (
+                      <Box variant="code" fontSize="body-s">
+                        {item.accountId}
+                      </Box>
+                    ),
+                    width: 140,
                   },
                   {
                     id: 'myView',
-                    header: 'AWS Cost',
+                    header: <Box textAlign="right">AWS cost</Box>,
                     cell: (item) => (
-                      <Box color="text-status-info" fontWeight="bold">
-                        {fmt(item.myViewCost)}
-                      </Box>
+                      <Box textAlign="right">{fmt(item.myViewCost)}</Box>
                     ),
                     width: 130,
                   },
                   {
                     id: 'showback',
-                    header: 'Pro Forma',
-                    cell: (item) => fmt(item.showbackCost),
+                    header: <Box textAlign="right">Pro forma</Box>,
+                    cell: (item) => (
+                      <Box textAlign="right">{fmt(item.showbackCost)}</Box>
+                    ),
                     width: 130,
                   },
                   {
                     id: 'margin',
-                    header: 'Margin',
+                    header: <Box textAlign="right">Margin</Box>,
                     cell: (item) => {
                       const m = parseFloat(item.margin);
                       return (
                         <Box
+                          textAlign="right"
                           fontWeight="bold"
                           color={
                             m >= 0 ? 'text-status-success' : 'text-status-error'
@@ -490,14 +522,21 @@ function PartnerDashboard() {
                   },
                   {
                     id: 'pct',
-                    header: 'Margin %',
+                    header: <Box textAlign="right">Margin %</Box>,
                     cell: (item) => {
                       const cost = parseFloat(item.myViewCost);
                       const m = parseFloat(item.margin);
                       const pct =
                         cost > 0 ? ((m / cost) * 100).toFixed(1) : '0.0';
                       return (
-                        <Badge color={m >= 0 ? 'green' : 'red'}>{pct}%</Badge>
+                        <Box
+                          textAlign="right"
+                          color={
+                            m >= 0 ? 'text-status-success' : 'text-status-error'
+                          }
+                        >
+                          {pct}%
+                        </Box>
                       );
                     },
                     width: 100,
@@ -507,20 +546,44 @@ function PartnerDashboard() {
                 sortingDisabled
                 variant="embedded"
                 stripedRows
+                footer={
+                  <Box textAlign="right" padding={{ right: 'l' }}>
+                    <SpaceBetween direction="horizontal" size="xl">
+                      <Box color="text-body-secondary">
+                        <b>Total AWS cost:</b> {fmt(transferData.totalMyView)}
+                      </Box>
+                      <Box color="text-body-secondary">
+                        <b>Total pro forma:</b>{' '}
+                        {fmt(transferData.totalShowback)}
+                      </Box>
+                      <Box
+                        fontWeight="heavy"
+                        color={
+                          parseFloat(transferData.totalMargin) >= 0
+                            ? 'text-status-success'
+                            : 'text-status-error'
+                        }
+                      >
+                        Total margin: {fmt(transferData.totalMargin)}
+                      </Box>
+                    </SpaceBetween>
+                  </Box>
+                }
               />
             </SpaceBetween>
           </Container>
         )}
 
-        {/* Pro Forma Health */}
+        {/* Pro Forma Coverage */}
         {transferData && conductorData && (
           <Container
             header={
               <Header
                 variant="h2"
-                description="Checks whether pro forma gaps (support, credits, Free Tier) are covered by Custom Line Items"
+                description="Checks whether support charges, credits, and refunds are modeled as Custom Line Items"
+                actions={<Link href="/gap-analysis">View gap analysis →</Link>}
               >
-                Pro Forma Coverage
+                Pro forma coverage
               </Header>
             }
           >
@@ -528,18 +591,20 @@ function PartnerDashboard() {
               columnDefinitions={[
                 {
                   id: 'bg',
-                  header: 'Billing Group',
+                  header: 'Billing group',
                   cell: (item: any) => <Box fontWeight="bold">{item.name}</Box>,
-                  width: 220,
+                  width: 200,
                 },
                 {
                   id: 'support',
-                  header: 'Support Charges',
+                  header: 'Support charges',
                   cell: (item: any) =>
                     item.hasSupport ? (
-                      <Badge color="green">Modeled</Badge>
+                      <StatusIndicator type="success">Modeled</StatusIndicator>
                     ) : (
-                      <Badge color="red">Not configured</Badge>
+                      <StatusIndicator type="error">
+                        Not configured
+                      </StatusIndicator>
                     ),
                   width: 160,
                 },
@@ -548,26 +613,33 @@ function PartnerDashboard() {
                   header: 'Credits',
                   cell: (item: any) =>
                     item.hasCredits ? (
-                      <Badge color="green">Modeled</Badge>
+                      <StatusIndicator type="success">Modeled</StatusIndicator>
                     ) : (
-                      <Badge color="red">Not configured</Badge>
+                      <StatusIndicator type="warning">
+                        Not configured
+                      </StatusIndicator>
                     ),
                   width: 160,
                 },
                 {
-                  id: 'cur',
-                  header: 'CUR Status',
-                  cell: (item: any) =>
-                    item.isNew ? (
-                      <Badge color="red">Reconfigure needed</Badge>
-                    ) : (
-                      <Badge color="grey">Check manually</Badge>
-                    ),
+                  id: 'coverage',
+                  header: 'Coverage',
+                  cell: (item: any) => {
+                    const checks = [item.hasSupport, item.hasCredits];
+                    const covered = checks.filter(Boolean).length;
+                    const pct = Math.round((covered / checks.length) * 100);
+                    return (
+                      <ProgressBar
+                        value={pct}
+                        status={pct === 100 ? 'success' : 'in-progress'}
+                      />
+                    );
+                  },
                   width: 160,
                 },
                 {
                   id: 'action',
-                  header: 'Action',
+                  header: 'Action needed',
                   cell: (item: any) => (
                     <Box color="text-body-secondary" fontSize="body-s">
                       {item.action}
@@ -590,22 +662,17 @@ function PartnerDashboard() {
                     c.name.toLowerCase().includes('credit'),
                 );
                 const actions = [];
-                if (!hasSupport) actions.push('Add support charge line item');
-                if (!hasCredits)
-                  actions.push(
-                    'Add credit line item if account has AWS credits',
-                  );
+                if (!hasSupport) actions.push('Add support charge CLI');
+                if (!hasCredits) actions.push('Add credit CLI');
                 return {
                   name: t.billSourceName,
                   hasSupport,
                   hasCredits,
-                  isNew: false,
-                  action:
-                    actions.length > 0 ? actions.join('; ') : 'All covered ✓',
+                  action: actions.length > 0 ? actions.join('; ') : '—',
                 };
               })}
               sortingDisabled
-              variant="container"
+              variant="embedded"
               stripedRows
             />
           </Container>
@@ -619,7 +686,10 @@ function PartnerDashboard() {
                 variant="h2"
                 description={`Credit visibility for bill-source accounts — ${creditTracker.billingPeriod || 'current period'}. After billing transfer, customers lose access to the Credits page and MAP dashboard. Use Billing Conductor CLIs to model credits into pro forma artifacts.`}
                 actions={
-                  <Button variant={creditDemo ? 'primary' : 'normal'} onClick={() => setCreditDemo(!creditDemo)}>
+                  <Button
+                    variant={creditDemo ? 'primary' : 'normal'}
+                    onClick={() => setCreditDemo(!creditDemo)}
+                  >
                     {creditDemo ? 'Demo mode ON' : 'Demo mode'}
                   </Button>
                 }
@@ -631,49 +701,87 @@ function PartnerDashboard() {
             <SpaceBetween size="l">
               <Flashbar items={creditFlash} />
               <Alert type="info">
-                Bill-source accounts cannot view credits or MAP balances after billing transfer (AWS Billing User Guide §334).
-                Model credits as Custom Line Items so they appear in customer Showback views.
+                Bill-source accounts cannot view credits or MAP balances after
+                billing transfer (AWS Billing User Guide §334). Model credits as
+                Custom Line Items so they appear in customer Showback views.
               </Alert>
               <ColumnLayout columns={3} variant="text-grid">
-                <div>
-                  <Box variant="small" color="text-body-secondary">Total Credits (My View)</Box>
-                  <Box variant="h2">{fmt(creditTracker.totalCredits)}</Box>
-                </div>
-                <div>
-                  <Box variant="small" color="text-body-secondary">Modeled via CLI</Box>
-                  <Box variant="h2" color="text-status-success">{fmt(creditTracker.totalModeled)}</Box>
-                </div>
-                <div>
-                  <Box variant="small" color="text-body-secondary">Unmodeled (not visible to customers)</Box>
-                  <Box variant="h2" color={parseFloat(creditTracker.totalUnmodeled) > 0 ? 'text-status-error' : 'text-status-success'}>
-                    {fmt(creditTracker.totalUnmodeled)}
-                  </Box>
-                </div>
+                <KeyValuePairs
+                  items={[
+                    {
+                      label: 'Total credits (My View)',
+                      value: (
+                        <Box variant="h2">
+                          {fmt(creditTracker.totalCredits)}
+                        </Box>
+                      ),
+                    },
+                  ]}
+                />
+                <KeyValuePairs
+                  items={[
+                    {
+                      label: 'Modeled via CLI',
+                      value: (
+                        <Box variant="h2" color="text-status-success">
+                          {fmt(creditTracker.totalModeled)}
+                        </Box>
+                      ),
+                    },
+                  ]}
+                />
+                <KeyValuePairs
+                  items={[
+                    {
+                      label: 'Unmodeled (not visible to customers)',
+                      value: (
+                        <Box
+                          variant="h2"
+                          color={
+                            parseFloat(creditTracker.totalUnmodeled) > 0
+                              ? 'text-status-error'
+                              : 'text-status-success'
+                          }
+                        >
+                          {fmt(creditTracker.totalUnmodeled)}
+                        </Box>
+                      ),
+                    },
+                  ]}
+                />
               </ColumnLayout>
               <Table
                 columnDefinitions={[
                   {
                     id: 'bg',
                     header: 'Billing Group',
-                    cell: (item: CreditBillingGroup) => <Box fontWeight="bold">{item.billingGroupName}</Box>,
+                    cell: (item: CreditBillingGroup) => (
+                      <Box fontWeight="bold">{item.billingGroupName}</Box>
+                    ),
                     width: 200,
                   },
                   {
                     id: 'account',
                     header: 'Account',
-                    cell: (item: CreditBillingGroup) => <Box variant="code">{item.primaryAccountId}</Box>,
+                    cell: (item: CreditBillingGroup) => (
+                      <Box variant="code">{item.primaryAccountId}</Box>
+                    ),
                     width: 150,
                   },
                   {
                     id: 'credits',
-                    header: 'Credits (My View)',
-                    cell: (item: CreditBillingGroup) => fmt(item.creditAmount),
+                    header: <Box textAlign="right">Credits (My View)</Box>,
+                    cell: (item: CreditBillingGroup) => (
+                      <Box textAlign="right">{fmt(item.creditAmount)}</Box>
+                    ),
                     width: 140,
                   },
                   {
                     id: 'modeled',
-                    header: 'CLI Modeled',
-                    cell: (item: CreditBillingGroup) => fmt(item.cliModeledAmount),
+                    header: <Box textAlign="right">CLI modeled</Box>,
+                    cell: (item: CreditBillingGroup) => (
+                      <Box textAlign="right">{fmt(item.cliModeledAmount)}</Box>
+                    ),
                     width: 130,
                   },
                   {
@@ -683,7 +791,9 @@ function PartnerDashboard() {
                       item.isModeled ? (
                         <Badge color="green">Visible to customer</Badge>
                       ) : (
-                        <Badge color="red">Not visible — ${item.unmodeledAmount} unmodeled</Badge>
+                        <Badge color="red">
+                          Not visible — ${item.unmodeledAmount} unmodeled
+                        </Badge>
                       ),
                     width: 220,
                   },
@@ -691,60 +801,80 @@ function PartnerDashboard() {
                     id: 'action',
                     header: '',
                     cell: (item: CreditBillingGroup) =>
-                      !item.isModeled && parseFloat(item.unmodeledAmount) > 0.01 ? (
+                      !item.isModeled &&
+                      parseFloat(item.unmodeledAmount) > 0.01 ? (
                         <Button
                           variant="inline-link"
                           loading={creditFixing}
                           onClick={async () => {
                             setCreditFixing(true);
                             try {
-                              const resp = await fetch(`${apiBase}/gap-analysis/apply`, {
-                                method: 'POST',
-                                headers: { 'Content-Type': 'application/json' },
-                                body: JSON.stringify({
-                                  clis: [{
-                                    name: `Credit-${item.billingGroupName}`,
-                                    description: `AWS credits pass-through for ${item.billingGroupName}`,
-                                    billing_group_arn: item.billingGroupArn,
-                                    charge_type: 'CREDIT',
-                                    flat_amount: -Math.abs(parseFloat(item.unmodeledAmount)),
-                                  }],
-                                }),
-                              });
+                              const resp = await fetch(
+                                `${apiBase}/gap-analysis/apply`,
+                                {
+                                  method: 'POST',
+                                  headers: {
+                                    'Content-Type': 'application/json',
+                                  },
+                                  body: JSON.stringify({
+                                    clis: [
+                                      {
+                                        name: `Credit-${item.billingGroupName}`,
+                                        description: `AWS credits pass-through for ${item.billingGroupName}`,
+                                        billing_group_arn: item.billingGroupArn,
+                                        charge_type: 'CREDIT',
+                                        flat_amount: -Math.abs(
+                                          parseFloat(item.unmodeledAmount),
+                                        ),
+                                      },
+                                    ],
+                                  }),
+                                },
+                              );
                               const result = await resp.json();
-                              setCreditFlash([{
-                                type: result.failed?.length ? 'warning' : 'success',
-                                content: result.message,
-                                dismissible: true,
-                                onDismiss: () => setCreditFlash([]),
-                                id: Date.now().toString(),
-                              }]);
+                              setCreditFlash([
+                                {
+                                  type: result.failed?.length
+                                    ? 'warning'
+                                    : 'success',
+                                  content: result.message,
+                                  dismissible: true,
+                                  onDismiss: () => setCreditFlash([]),
+                                  id: Date.now().toString(),
+                                },
+                              ]);
                               // Refresh credit tracker
-                              const r2 = await fetch(`${apiBase}/credit-tracker${creditDemo ? '?demo=true' : ''}`);
+                              const r2 = await fetch(
+                                `${apiBase}/credit-tracker${creditDemo ? '?demo=true' : ''}`,
+                              );
                               const json = await r2.json();
                               setCreditTracker({
-                                billingGroups: (json.billing_groups ?? []).map((bg: any) => ({
-                                  billingGroupName: bg.billing_group_name,
-                                  billingGroupArn: bg.billing_group_arn,
-                                  primaryAccountId: bg.primary_account_id,
-                                  creditAmount: bg.credit_amount,
-                                  cliModeledAmount: bg.cli_modeled_amount,
-                                  unmodeledAmount: bg.unmodeled_amount,
-                                  isModeled: bg.is_modeled,
-                                })),
+                                billingGroups: (json.billing_groups ?? []).map(
+                                  (bg: any) => ({
+                                    billingGroupName: bg.billing_group_name,
+                                    billingGroupArn: bg.billing_group_arn,
+                                    primaryAccountId: bg.primary_account_id,
+                                    creditAmount: bg.credit_amount,
+                                    cliModeledAmount: bg.cli_modeled_amount,
+                                    unmodeledAmount: bg.unmodeled_amount,
+                                    isModeled: bg.is_modeled,
+                                  }),
+                                ),
                                 totalCredits: json.total_credits ?? '0.00',
                                 totalModeled: json.total_modeled ?? '0.00',
                                 totalUnmodeled: json.total_unmodeled ?? '0.00',
                                 billingPeriod: json.billing_period ?? '',
                               });
                             } catch (e: any) {
-                              setCreditFlash([{
-                                type: 'error',
-                                content: `Failed: ${e.message}`,
-                                dismissible: true,
-                                onDismiss: () => setCreditFlash([]),
-                                id: Date.now().toString(),
-                              }]);
+                              setCreditFlash([
+                                {
+                                  type: 'error',
+                                  content: `Failed: ${e.message}`,
+                                  dismissible: true,
+                                  onDismiss: () => setCreditFlash([]),
+                                  id: Date.now().toString(),
+                                },
+                              ]);
                             } finally {
                               setCreditFixing(false);
                             }
@@ -840,13 +970,13 @@ function PartnerDashboard() {
                 variant="h2"
                 counter={`(${transferData.transfers.length})`}
               >
-                Billing Transfers
+                Billing transfers
               </Header>
             }
             columnDefinitions={[
               {
                 id: 'name',
-                header: 'Bill-Source Name',
+                header: 'Bill-source name',
                 cell: (item) => (
                   <Box fontWeight="bold">{item.billSourceName}</Box>
                 ),
@@ -854,21 +984,25 @@ function PartnerDashboard() {
               },
               {
                 id: 'account',
-                header: 'Account ID',
+                header: 'Account',
                 cell: (item) => (
-                  <Box variant="code">{item.billSourceAccount}</Box>
+                  <Box variant="code" fontSize="body-s">
+                    {item.billSourceAccount}
+                  </Box>
                 ),
-                width: 160,
+                width: 150,
               },
               {
                 id: 'status',
                 header: 'Status',
                 cell: (item) => (
-                  <Badge color={item.status === 'ACTIVE' ? 'green' : 'grey'}>
+                  <StatusIndicator
+                    type={item.status === 'ACTIVE' ? 'success' : 'stopped'}
+                  >
                     {item.status}
-                  </Badge>
+                  </StatusIndicator>
                 ),
-                width: 120,
+                width: 130,
               },
               {
                 id: 'date',
@@ -898,36 +1032,46 @@ function PartnerDashboard() {
           <SpaceBetween size="l">
             {/* KPI row */}
             <ColumnLayout columns={3} variant="text-grid">
-              <div>
-                <Box variant="small" color="text-body-secondary">
-                  Credits Applied (Last Month)
-                </Box>
-                <Box variant="h2">
-                  {finOps ? fmt(finOps.creditsAmount) : '-'}
-                </Box>
-              </div>
-              <div>
-                <Box variant="small" color="text-body-secondary">
-                  Cost Anomalies (30d)
-                </Box>
-                <Box variant="h2">
-                  {finOps ? (
-                    <Badge color={finOps.anomalyCount > 0 ? 'red' : 'green'}>
-                      {finOps.anomalyCount}
-                    </Badge>
-                  ) : (
-                    '-'
-                  )}
-                </Box>
-              </div>
-              <div>
-                <Box variant="small" color="text-body-secondary">
-                  Active Budgets
-                </Box>
-                <Box variant="h2">
-                  {finOps ? String(finOps.budgets.length) : '-'}
-                </Box>
-              </div>
+              <KeyValuePairs
+                items={[
+                  {
+                    label: 'Credits applied (last month)',
+                    value: (
+                      <Box variant="h2">
+                        {finOps ? fmt(finOps.creditsAmount) : '—'}
+                      </Box>
+                    ),
+                  },
+                ]}
+              />
+              <KeyValuePairs
+                items={[
+                  {
+                    label: 'Cost anomalies (30d)',
+                    value: finOps ? (
+                      <StatusIndicator
+                        type={finOps.anomalyCount > 0 ? 'warning' : 'success'}
+                      >
+                        {finOps.anomalyCount} detected
+                      </StatusIndicator>
+                    ) : (
+                      <Box>—</Box>
+                    ),
+                  },
+                ]}
+              />
+              <KeyValuePairs
+                items={[
+                  {
+                    label: 'Active budgets',
+                    value: (
+                      <Box variant="h2">
+                        {finOps ? String(finOps.budgets.length) : '—'}
+                      </Box>
+                    ),
+                  },
+                ]}
+              />
             </ColumnLayout>
 
             {/* Margin History Chart */}
@@ -993,36 +1137,48 @@ function PartnerDashboard() {
                   },
                   {
                     id: 'limit',
-                    header: 'Limit',
-                    cell: (b) => fmt(b.limitAmount),
+                    header: <Box textAlign="right">Limit</Box>,
+                    cell: (b) => (
+                      <Box textAlign="right">{fmt(b.limitAmount)}</Box>
+                    ),
                     width: 120,
                   },
                   {
                     id: 'actual',
-                    header: 'Actual',
-                    cell: (b) => fmt(b.actualSpend),
+                    header: <Box textAlign="right">Actual</Box>,
+                    cell: (b) => (
+                      <Box textAlign="right">{fmt(b.actualSpend)}</Box>
+                    ),
                     width: 120,
                   },
                   {
                     id: 'forecast',
-                    header: 'Forecast',
-                    cell: (b) => fmt(b.forecastedSpend),
+                    header: <Box textAlign="right">Forecast</Box>,
+                    cell: (b) => (
+                      <Box textAlign="right">{fmt(b.forecastedSpend)}</Box>
+                    ),
                     width: 120,
                   },
                   {
                     id: 'pct',
-                    header: 'Used',
+                    header: 'Utilization',
                     cell: (b) => {
                       const p = parseFloat(b.pctUsed);
                       return (
-                        <Badge
-                          color={p > 80 ? 'red' : p > 50 ? 'grey' : 'green'}
-                        >
-                          {b.pctUsed}%
-                        </Badge>
+                        <ProgressBar
+                          value={Math.min(p, 100)}
+                          status={
+                            p > 80
+                              ? 'error'
+                              : p > 50
+                                ? 'in-progress'
+                                : 'success'
+                          }
+                          additionalInfo={`${b.pctUsed}%`}
+                        />
                       );
                     },
-                    width: 100,
+                    width: 160,
                   },
                 ]}
                 items={finOps.budgets}

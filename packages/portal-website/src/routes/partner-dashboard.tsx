@@ -20,6 +20,9 @@ import {
   KeyValuePairs,
   ProgressBar,
   Link,
+  Modal,
+  FormField,
+  Input,
 } from '@cloudscape-design/components';
 import { createFileRoute } from '@tanstack/react-router';
 import { useBillingApiClient } from '../hooks/useBillingApiClient';
@@ -147,6 +150,12 @@ function PartnerDashboard() {
   const [creditFixing, setCreditFixing] = useState(false);
   const [creditFlash, setCreditFlash] = useState<any[]>([]);
   const [creditDemo, setCreditDemo] = useState(false);
+  const [creditFormVisible, setCreditFormVisible] = useState(false);
+  const [creditFormItem, setCreditFormItem] =
+    useState<CreditBillingGroup | null>(null);
+  const [creditFormName, setCreditFormName] = useState('');
+  const [creditFormDesc, setCreditFormDesc] = useState('');
+  const [creditFormAmount, setCreditFormAmount] = useState('');
   const [loading, setLoading] = useState(true);
   const [transferLoading, setTransferLoading] = useState(true);
   const [, setConductorLoading] = useState(true);
@@ -805,79 +814,20 @@ function PartnerDashboard() {
                       parseFloat(item.unmodeledAmount) > 0.01 ? (
                         <Button
                           variant="inline-link"
-                          loading={creditFixing}
-                          onClick={async () => {
-                            setCreditFixing(true);
-                            try {
-                              const resp = await fetch(
-                                `${apiBase}/gap-analysis/apply`,
-                                {
-                                  method: 'POST',
-                                  headers: {
-                                    'Content-Type': 'application/json',
-                                  },
-                                  body: JSON.stringify({
-                                    clis: [
-                                      {
-                                        name: `Credit-${item.billingGroupName}`,
-                                        description: `AWS credits pass-through for ${item.billingGroupName}`,
-                                        billing_group_arn: item.billingGroupArn,
-                                        charge_type: 'CREDIT',
-                                        flat_amount: -Math.abs(
-                                          parseFloat(item.unmodeledAmount),
-                                        ),
-                                      },
-                                    ],
-                                  }),
-                                },
-                              );
-                              const result = await resp.json();
-                              setCreditFlash([
-                                {
-                                  type: result.failed?.length
-                                    ? 'warning'
-                                    : 'success',
-                                  content: result.message,
-                                  dismissible: true,
-                                  onDismiss: () => setCreditFlash([]),
-                                  id: Date.now().toString(),
-                                },
-                              ]);
-                              // Refresh credit tracker
-                              const r2 = await fetch(
-                                `${apiBase}/credit-tracker${creditDemo ? '?demo=true' : ''}`,
-                              );
-                              const json = await r2.json();
-                              setCreditTracker({
-                                billingGroups: (json.billing_groups ?? []).map(
-                                  (bg: any) => ({
-                                    billingGroupName: bg.billing_group_name,
-                                    billingGroupArn: bg.billing_group_arn,
-                                    primaryAccountId: bg.primary_account_id,
-                                    creditAmount: bg.credit_amount,
-                                    cliModeledAmount: bg.cli_modeled_amount,
-                                    unmodeledAmount: bg.unmodeled_amount,
-                                    isModeled: bg.is_modeled,
-                                  }),
-                                ),
-                                totalCredits: json.total_credits ?? '0.00',
-                                totalModeled: json.total_modeled ?? '0.00',
-                                totalUnmodeled: json.total_unmodeled ?? '0.00',
-                                billingPeriod: json.billing_period ?? '',
-                              });
-                            } catch (e: any) {
-                              setCreditFlash([
-                                {
-                                  type: 'error',
-                                  content: `Failed: ${e.message}`,
-                                  dismissible: true,
-                                  onDismiss: () => setCreditFlash([]),
-                                  id: Date.now().toString(),
-                                },
-                              ]);
-                            } finally {
-                              setCreditFixing(false);
-                            }
+                          onClick={() => {
+                            setCreditFormItem(item);
+                            setCreditFormName(
+                              `Credit-${item.billingGroupName}`,
+                            );
+                            setCreditFormDesc(
+                              `AWS credits pass-through for ${item.billingGroupName}`,
+                            );
+                            setCreditFormAmount(
+                              Math.abs(
+                                parseFloat(item.unmodeledAmount),
+                              ).toFixed(2),
+                            );
+                            setCreditFormVisible(true);
                           }}
                         >
                           Model as CLI
@@ -894,6 +844,138 @@ function PartnerDashboard() {
             </SpaceBetween>
           </Container>
         )}
+
+        {/* Credit CLI Form Modal */}
+        <Modal
+          visible={creditFormVisible}
+          onDismiss={() => setCreditFormVisible(false)}
+          header={`Model credit as Custom Line Item`}
+          footer={
+            <Box float="right">
+              <SpaceBetween direction="horizontal" size="xs">
+                <Button
+                  variant="link"
+                  onClick={() => setCreditFormVisible(false)}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  variant="primary"
+                  loading={creditFixing}
+                  disabled={
+                    !creditFormAmount || parseFloat(creditFormAmount) <= 0
+                  }
+                  onClick={async () => {
+                    if (!creditFormItem) return;
+                    setCreditFixing(true);
+                    try {
+                      const resp = await fetch(
+                        `${apiBase}/gap-analysis/apply`,
+                        {
+                          method: 'POST',
+                          headers: { 'Content-Type': 'application/json' },
+                          body: JSON.stringify({
+                            clis: [
+                              {
+                                name: creditFormName,
+                                description: creditFormDesc,
+                                billing_group_arn:
+                                  creditFormItem.billingGroupArn,
+                                charge_type: 'CREDIT',
+                                flat_amount: -Math.abs(
+                                  parseFloat(creditFormAmount),
+                                ),
+                              },
+                            ],
+                          }),
+                        },
+                      );
+                      const result = await resp.json();
+                      setCreditFlash([
+                        {
+                          type: result.failed?.length ? 'warning' : 'success',
+                          content: result.message,
+                          dismissible: true,
+                          onDismiss: () => setCreditFlash([]),
+                          id: Date.now().toString(),
+                        },
+                      ]);
+                      setCreditFormVisible(false);
+                      // Refresh
+                      const r2 = await fetch(
+                        `${apiBase}/credit-tracker${creditDemo ? '?demo=true' : ''}`,
+                      );
+                      const json = await r2.json();
+                      setCreditTracker({
+                        billingGroups: (json.billing_groups ?? []).map(
+                          (bg: any) => ({
+                            billingGroupName: bg.billing_group_name,
+                            billingGroupArn: bg.billing_group_arn,
+                            primaryAccountId: bg.primary_account_id,
+                            creditAmount: bg.credit_amount,
+                            cliModeledAmount: bg.cli_modeled_amount,
+                            unmodeledAmount: bg.unmodeled_amount,
+                            isModeled: bg.is_modeled,
+                          }),
+                        ),
+                        totalCredits: json.total_credits ?? '0.00',
+                        totalModeled: json.total_modeled ?? '0.00',
+                        totalUnmodeled: json.total_unmodeled ?? '0.00',
+                        billingPeriod: json.billing_period ?? '',
+                      });
+                    } catch (e: any) {
+                      setCreditFlash([
+                        {
+                          type: 'error',
+                          content: `Failed: ${e.message}`,
+                          dismissible: true,
+                          onDismiss: () => setCreditFlash([]),
+                          id: Date.now().toString(),
+                        },
+                      ]);
+                    } finally {
+                      setCreditFixing(false);
+                    }
+                  }}
+                >
+                  Create credit CLI
+                </Button>
+              </SpaceBetween>
+            </Box>
+          }
+        >
+          <SpaceBetween size="m">
+            {creditFormItem && (
+              <Alert type="info">
+                Billing group: <b>{creditFormItem.billingGroupName}</b> —
+                Account {creditFormItem.primaryAccountId}
+              </Alert>
+            )}
+            <FormField label="Name">
+              <Input
+                value={creditFormName}
+                onChange={({ detail }) => setCreditFormName(detail.value)}
+              />
+            </FormField>
+            <FormField label="Description">
+              <Input
+                value={creditFormDesc}
+                onChange={({ detail }) => setCreditFormDesc(detail.value)}
+              />
+            </FormField>
+            <FormField
+              label="Credit amount ($)"
+              description="The amount that will appear as a credit on the customer's Showback view"
+            >
+              <Input
+                type="number"
+                value={creditFormAmount}
+                onChange={({ detail }) => setCreditFormAmount(detail.value)}
+                step={0.01}
+              />
+            </FormField>
+          </SpaceBetween>
+        </Modal>
 
         {/* Charts */}
         <Tabs

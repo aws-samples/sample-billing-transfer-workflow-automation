@@ -344,20 +344,36 @@ function GapAnalysisPage() {
         >
           <SpaceBetween size="m">
             <ColumnLayout columns={3}>
-              <FormField label="Commission rate">
-                <Select
-                  selectedOption={commissionRate}
-                  onChange={({ detail }) =>
-                    setCommissionRate(detail.selectedOption as any)
-                  }
-                  options={[
-                    { label: '5%', value: '5' },
-                    { label: '10%', value: '10' },
-                    { label: '15%', value: '15' },
-                    { label: '20%', value: '20' },
-                    { label: '25%', value: '25' },
-                  ]}
-                />
+              <FormField label="Commission rate (%)">
+                <SpaceBetween size="xs">
+                  <Input
+                    type="number"
+                    value={commissionRate.value}
+                    onChange={({ detail }) =>
+                      setCommissionRate({
+                        label: `${detail.value}%`,
+                        value: detail.value,
+                      })
+                    }
+                    placeholder="e.g. 12.5"
+                    step={0.1}
+                  />
+                  <SpaceBetween direction="horizontal" size="xxs">
+                    {['5', '10', '15', '20'].map((v) => (
+                      <Button
+                        key={v}
+                        variant={
+                          commissionRate.value === v ? 'primary' : 'normal'
+                        }
+                        onClick={() =>
+                          setCommissionRate({ label: `${v}%`, value: v })
+                        }
+                      >
+                        {v}%
+                      </Button>
+                    ))}
+                  </SpaceBetween>
+                </SpaceBetween>
               </FormField>
               <FormField label="Selected billing groups">
                 <Box variant="p" padding={{ top: 'xs' }}>

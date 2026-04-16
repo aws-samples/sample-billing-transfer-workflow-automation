@@ -184,13 +184,17 @@ def _fetch_monthly_costs(client) -> tuple[list[MonthlyCost], str]:
         now = datetime.now()
         start = (now.replace(day=1) - timedelta(days=90)).replace(day=1).strftime("%Y-%m-%d")
         end = now.strftime("%Y-%m-%d")
-        raw = _call_tool(client, "cost-explorer", {
-            "operation": "getCostAndUsage",
-            "start_date": start,
-            "end_date": end,
-            "granularity": "MONTHLY",
-            "metrics": '["UnblendedCost"]',
-        })
+        raw = _call_tool(
+            client,
+            "cost-explorer",
+            {
+                "operation": "getCostAndUsage",
+                "start_date": start,
+                "end_date": end,
+                "granularity": "MONTHLY",
+                "metrics": '["UnblendedCost"]',
+            },
+        )
         costs = []
         for period in _extract_results_by_time(raw):
             uc = period.get("Total", {}).get("UnblendedCost", {})
@@ -222,14 +226,18 @@ def _fetch_service_costs(client) -> list[ServiceCost]:
             prev = now.replace(day=1) - timedelta(days=1)
             start = prev.replace(day=1).strftime("%Y-%m-%d")
             end = (prev.replace(day=1) + timedelta(days=32)).replace(day=1).strftime("%Y-%m-%d")
-        raw = _call_tool(client, "cost-explorer", {
-            "operation": "getCostAndUsage",
-            "start_date": start,
-            "end_date": end,
-            "granularity": "MONTHLY",
-            "metrics": '["UnblendedCost"]',
-            "group_by": '[{"Type": "DIMENSION", "Key": "SERVICE"}]',
-        })
+        raw = _call_tool(
+            client,
+            "cost-explorer",
+            {
+                "operation": "getCostAndUsage",
+                "start_date": start,
+                "end_date": end,
+                "granularity": "MONTHLY",
+                "metrics": '["UnblendedCost"]',
+                "group_by": '[{"Type": "DIMENSION", "Key": "SERVICE"}]',
+            },
+        )
         services = []
         results = _extract_results_by_time(raw)
         if results:
@@ -243,12 +251,18 @@ def _fetch_service_costs(client) -> list[ServiceCost]:
             prev = now.replace(day=1) - timedelta(days=1)
             ps = prev.replace(day=1).strftime("%Y-%m-%d")
             pe = now.replace(day=1).strftime("%Y-%m-%d")
-            raw = _call_tool(client, "cost-explorer", {
-                "operation": "getCostAndUsage",
-                "start_date": ps, "end_date": pe,
-                "granularity": "MONTHLY", "metrics": '["UnblendedCost"]',
-                "group_by": '[{"Type": "DIMENSION", "Key": "SERVICE"}]',
-            })
+            raw = _call_tool(
+                client,
+                "cost-explorer",
+                {
+                    "operation": "getCostAndUsage",
+                    "start_date": ps,
+                    "end_date": pe,
+                    "granularity": "MONTHLY",
+                    "metrics": '["UnblendedCost"]',
+                    "group_by": '[{"Type": "DIMENSION", "Key": "SERVICE"}]',
+                },
+            )
             results = _extract_results_by_time(raw)
             if results:
                 for group in results[0].get("Groups", []):
@@ -374,19 +388,23 @@ def _fetch_transfer_dashboard() -> TransferDashboardData:
             total_my += aws_cost
             total_show += proforma
 
-            transfers.append(TransferInfo(
-                bill_source_account=account_id,
-                bill_source_name=name,
-                status=status,
-                effective_date="",
-            ))
-            account_costs.append(AccountCost(
-                account_id=account_id,
-                account_name=name,
-                my_view_cost=f"{aws_cost:.2f}",
-                showback_cost=f"{proforma:.2f}",
-                margin=f"{margin:.2f}",
-            ))
+            transfers.append(
+                TransferInfo(
+                    bill_source_account=account_id,
+                    bill_source_name=name,
+                    status=status,
+                    effective_date="",
+                )
+            )
+            account_costs.append(
+                AccountCost(
+                    account_id=account_id,
+                    account_name=name,
+                    my_view_cost=f"{aws_cost:.2f}",
+                    showback_cost=f"{proforma:.2f}",
+                    margin=f"{margin:.2f}",
+                )
+            )
 
         return TransferDashboardData(
             transfers=transfers,
@@ -412,6 +430,7 @@ def _fetch_billing_conductor() -> BillingConductorData:
             if "pricing_plan_arn" in cp:
                 try:
                     import ast
+
                     plan_arn = ast.literal_eval(cp).get("pricing_plan_arn", "")
                 except Exception:
                     pass
@@ -420,10 +439,7 @@ def _fetch_billing_conductor() -> BillingConductorData:
 
         # Get all pricing rules indexed by ARN
         rules_raw = _call_tool(client, "list-pricing-rules")
-        all_rules = {
-            r.get("arn", ""): r
-            for r in rules_raw.get("data", {}).get("pricing_rules", [])
-        }
+        all_rules = {r.get("arn", ""): r for r in rules_raw.get("data", {}).get("pricing_rules", [])}
 
         # Pricing plans + resolve rule ARNs to full rule objects
         plans_raw = _call_tool(client, "list-pricing-plans")
@@ -436,23 +452,27 @@ def _fetch_billing_conductor() -> BillingConductorData:
                 for rule_arn in refs.get("data", {}).get("pricing_rule_arns", []):
                     r = all_rules.get(rule_arn, {})
                     if r:
-                        rules.append({
-                            "name": r.get("name", ""),
-                            "type": r.get("type", ""),
-                            "scope": r.get("scope", ""),
-                            "modifier_percentage": r.get("modifier_percentage", 0),
-                            "service": r.get("service") or "All",
-                        })
+                        rules.append(
+                            {
+                                "name": r.get("name", ""),
+                                "type": r.get("type", ""),
+                                "scope": r.get("scope", ""),
+                                "modifier_percentage": r.get("modifier_percentage", 0),
+                                "service": r.get("service") or "All",
+                            }
+                        )
             except Exception:
                 pass
-            plans.append(PricingPlanInfo(
-                arn=arn,
-                name=p.get("name", ""),
-                description=p.get("description") or "",
-                size=p.get("size", 0),
-                rules=rules,
-                billing_groups=plan_to_bgs.get(arn, []),
-            ))
+            plans.append(
+                PricingPlanInfo(
+                    arn=arn,
+                    name=p.get("name", ""),
+                    description=p.get("description") or "",
+                    size=p.get("size", 0),
+                    rules=rules,
+                    billing_groups=plan_to_bgs.get(arn, []),
+                )
+            )
 
         # Custom line items
         bg_name_map = {bg.arn: bg.name for bg in bgs}
@@ -462,15 +482,17 @@ def _fetch_billing_conductor() -> BillingConductorData:
             charge = c.get("charge_details", {})
             pct = charge.get("percentage", {}).get("percentage_value") if charge.get("percentage") else None
             flat = charge.get("flat", {}).get("charge_value") if charge.get("flat") else None
-            items.append(CustomLineItemInfo(
-                name=c.get("name", ""),
-                description=c.get("description", ""),
-                account_id=c.get("account_id", ""),
-                billing_group_name=bg_name_map.get(c.get("billing_group_arn", ""), c.get("billing_group_arn", "")),
-                charge_type=charge.get("type", ""),
-                percentage=pct,
-                flat_amount=flat,
-            ))
+            items.append(
+                CustomLineItemInfo(
+                    name=c.get("name", ""),
+                    description=c.get("description", ""),
+                    account_id=c.get("account_id", ""),
+                    billing_group_name=bg_name_map.get(c.get("billing_group_arn", ""), c.get("billing_group_arn", "")),
+                    charge_type=charge.get("type", ""),
+                    percentage=pct,
+                    flat_amount=flat,
+                )
+            )
 
         return BillingConductorData(pricing_plans=plans, custom_line_items=items)
 
@@ -485,23 +507,31 @@ def _fetch_finops() -> FinOpsData:
         # 1. Top account+service costs (previous month for complete data)
         account_service_costs = []
         try:
-            r = _call_tool(client, "cost-explorer", {
-                "operation": "getCostAndUsage",
-                "start_date": prev_start,
-                "end_date": month_start,
-                "granularity": "MONTHLY",
-                "metrics": '["UnblendedCost"]',
-                "group_by": '[{"Type": "DIMENSION", "Key": "LINKED_ACCOUNT"}, {"Type": "DIMENSION", "Key": "SERVICE"}]',
-            })
+            r = _call_tool(
+                client,
+                "cost-explorer",
+                {
+                    "operation": "getCostAndUsage",
+                    "start_date": prev_start,
+                    "end_date": month_start,
+                    "granularity": "MONTHLY",
+                    "metrics": '["UnblendedCost"]',
+                    "group_by": '[{"Type": "DIMENSION", "Key": "LINKED_ACCOUNT"}, {"Type": "DIMENSION", "Key": "SERVICE"}]',
+                },
+            )
             results = _extract_results_by_time(r)
             if results:
                 for g in results[0].get("Groups", []):
                     amt = float(g.get("Metrics", {}).get("UnblendedCost", {}).get("Amount", "0"))
                     if amt > 0.01:
                         keys = g.get("Keys", ["", ""])
-                        account_service_costs.append(AccountServiceCost(
-                            account_id=keys[0], service=keys[1], amount=f"{amt:.2f}",
-                        ))
+                        account_service_costs.append(
+                            AccountServiceCost(
+                                account_id=keys[0],
+                                service=keys[1],
+                                amount=f"{amt:.2f}",
+                            )
+                        )
                 account_service_costs.sort(key=lambda x: float(x.amount), reverse=True)
                 account_service_costs = account_service_costs[:20]
         except Exception as e:
@@ -518,10 +548,14 @@ def _fetch_finops() -> FinOpsData:
                 aws = sum(float(x.get("aws_cost", 0)) for x in reports)
                 pf = sum(float(x.get("proforma_cost", 0)) for x in reports)
                 if aws > 0 or pf > 0:
-                    margin_history.append(MarginHistoryEntry(
-                        period=period, aws_cost=f"{aws:.2f}",
-                        proforma_cost=f"{pf:.2f}", margin=f"{pf - aws:.2f}",
-                    ))
+                    margin_history.append(
+                        MarginHistoryEntry(
+                            period=period,
+                            aws_cost=f"{aws:.2f}",
+                            proforma_cost=f"{pf:.2f}",
+                            margin=f"{pf - aws:.2f}",
+                        )
+                    )
         except Exception as e:
             logger.error(f"_fetch_finops margin_history error: {e}")
 
@@ -535,28 +569,34 @@ def _fetch_finops() -> FinOpsData:
                 actual = float(b.get("calculated_spend", {}).get("actual_spend", {}).get("amount", "0"))
                 forecast = float(b.get("calculated_spend", {}).get("forecasted_spend", {}).get("amount", "0"))
                 pct = (actual / limit * 100) if limit > 0 else 0
-                budgets.append(BudgetInfo(
-                    name=b.get("budget_name", ""),
-                    budget_type=b.get("budget_type", ""),
-                    limit_amount=f"{limit:.2f}",
-                    actual_spend=f"{actual:.2f}",
-                    forecasted_spend=f"{forecast:.2f}",
-                    pct_used=f"{pct:.1f}",
-                ))
+                budgets.append(
+                    BudgetInfo(
+                        name=b.get("budget_name", ""),
+                        budget_type=b.get("budget_type", ""),
+                        limit_amount=f"{limit:.2f}",
+                        actual_spend=f"{actual:.2f}",
+                        forecasted_spend=f"{forecast:.2f}",
+                        pct_used=f"{pct:.1f}",
+                    )
+                )
         except Exception as e:
             logger.error(f"_fetch_finops budgets error: {e}")
 
         # 4. Credits
         credits_amount = "0.00"
         try:
-            r = _call_tool(client, "cost-explorer", {
-                "operation": "getCostAndUsage",
-                "start_date": prev_start,
-                "end_date": month_start,
-                "granularity": "MONTHLY",
-                "metrics": '["UnblendedCost"]',
-                "filter": '{"Dimensions": {"Key": "RECORD_TYPE", "Values": ["Credit", "Refund"]}}',
-            })
+            r = _call_tool(
+                client,
+                "cost-explorer",
+                {
+                    "operation": "getCostAndUsage",
+                    "start_date": prev_start,
+                    "end_date": month_start,
+                    "granularity": "MONTHLY",
+                    "metrics": '["UnblendedCost"]',
+                    "filter": '{"Dimensions": {"Key": "RECORD_TYPE", "Values": ["Credit", "Refund"]}}',
+                },
+            )
             results = _extract_results_by_time(r)
             if results:
                 amt = results[0].get("Total", {}).get("UnblendedCost", {}).get("Amount", "0")
@@ -567,10 +607,14 @@ def _fetch_finops() -> FinOpsData:
         # 5. Anomalies
         anomaly_count = 0
         try:
-            r = _call_tool(client, "cost-anomaly", {
-                "start_date": (now - timedelta(days=30)).strftime("%Y-%m-%d"),
-                "end_date": now.strftime("%Y-%m-%d"),
-            })
+            r = _call_tool(
+                client,
+                "cost-anomaly",
+                {
+                    "start_date": (now - timedelta(days=30)).strftime("%Y-%m-%d"),
+                    "end_date": now.strftime("%Y-%m-%d"),
+                },
+            )
             data = r.get("data", r)
             anomalies = data.get("anomalies", [])
             anomaly_count = len(anomalies)
@@ -659,7 +703,8 @@ async def chat(input: ChatInput) -> JsonStreamingResponse:
                 else:
                     text = str(msg)
                 import re
-                text = re.sub(r'</?thinking>.*?(?:</thinking>|$)', '', text, flags=re.DOTALL).strip()
+
+                text = re.sub(r"</?thinking>.*?(?:</thinking>|$)", "", text, flags=re.DOTALL).strip()
                 yield StreamChunk(content=text, chunk_type="text")
 
             yield StreamChunk(content="", chunk_type="done")
@@ -725,14 +770,18 @@ def _fetch_gap_analysis() -> GapAnalysisData:
         month_start = now.replace(day=1).strftime("%Y-%m-%d")
         support_costs = {}
         try:
-            r = _call_tool(client, "cost-explorer", {
-                "operation": "getCostAndUsage",
-                "start_date": prev_start,
-                "end_date": month_start,
-                "granularity": "MONTHLY",
-                "metrics": '["UnblendedCost"]',
-                "group_by": '[{"Type": "DIMENSION", "Key": "SERVICE"}]',
-            })
+            r = _call_tool(
+                client,
+                "cost-explorer",
+                {
+                    "operation": "getCostAndUsage",
+                    "start_date": prev_start,
+                    "end_date": month_start,
+                    "granularity": "MONTHLY",
+                    "metrics": '["UnblendedCost"]',
+                    "group_by": '[{"Type": "DIMENSION", "Key": "SERVICE"}]',
+                },
+            )
             results = _extract_results_by_time(r)
             if results:
                 for g in results[0].get("Groups", []):
@@ -746,14 +795,18 @@ def _fetch_gap_analysis() -> GapAnalysisData:
         # Get credit amounts from My View
         credit_total = 0.0
         try:
-            r = _call_tool(client, "cost-explorer", {
-                "operation": "getCostAndUsage",
-                "start_date": prev_start,
-                "end_date": month_start,
-                "granularity": "MONTHLY",
-                "metrics": '["UnblendedCost"]',
-                "filter": '{"Dimensions": {"Key": "RECORD_TYPE", "Values": ["Credit", "Refund"]}}',
-            })
+            r = _call_tool(
+                client,
+                "cost-explorer",
+                {
+                    "operation": "getCostAndUsage",
+                    "start_date": prev_start,
+                    "end_date": month_start,
+                    "granularity": "MONTHLY",
+                    "metrics": '["UnblendedCost"]',
+                    "filter": '{"Dimensions": {"Key": "RECORD_TYPE", "Values": ["Credit", "Refund"]}}',
+                },
+            )
             results = _extract_results_by_time(r)
             if results:
                 amt = float(results[0].get("Total", {}).get("UnblendedCost", {}).get("Amount", "0"))
@@ -786,8 +839,7 @@ def _fetch_gap_analysis() -> GapAnalysisData:
         credit_cli_total = sum(
             abs(float(c.get("charge_details", {}).get("flat", {}).get("charge_value", 0)))
             for c in bg_clis
-            if c.get("charge_details", {}).get("type") == "CREDIT"
-            or "credit" in c.get("name", "").lower()
+            if c.get("charge_details", {}).get("type") == "CREDIT" or "credit" in c.get("name", "").lower()
         )
 
         # Estimate per-BG share of support/credits (proportional to cost)
@@ -802,53 +854,63 @@ def _fetch_gap_analysis() -> GapAnalysisData:
         # Support gap
         support_gap = bg_support - support_cli_total
         if bg_support > 0.01:
-            gaps.append(GapDetail(
-                category="SUPPORT",
-                my_view_amount=f"{bg_support:.2f}",
-                showback_amount="0.00",
-                cli_amount=f"{support_cli_total:.2f}",
-                gap=f"{max(support_gap, 0):.2f}",
-            ))
+            gaps.append(
+                GapDetail(
+                    category="SUPPORT",
+                    my_view_amount=f"{bg_support:.2f}",
+                    showback_amount="0.00",
+                    cli_amount=f"{support_cli_total:.2f}",
+                    gap=f"{max(support_gap, 0):.2f}",
+                )
+            )
             if support_gap > 0.01:
                 total_uncovered += support_gap
-                suggested.append({
-                    "name": f"Support-{bg.name}",
-                    "description": f"AWS Support charges for {bg.name}",
-                    "billing_group_arn": arn,
-                    "charge_type": "FEE",
-                    "flat_amount": round(support_gap, 2),
-                })
+                suggested.append(
+                    {
+                        "name": f"Support-{bg.name}",
+                        "description": f"AWS Support charges for {bg.name}",
+                        "billing_group_arn": arn,
+                        "charge_type": "FEE",
+                        "flat_amount": round(support_gap, 2),
+                    }
+                )
 
         # Credit gap
         credit_gap = bg_credits - credit_cli_total
         if bg_credits > 0.01:
-            gaps.append(GapDetail(
-                category="CREDIT",
-                my_view_amount=f"{bg_credits:.2f}",
-                showback_amount="0.00",
-                cli_amount=f"{credit_cli_total:.2f}",
-                gap=f"{max(credit_gap, 0):.2f}",
-            ))
+            gaps.append(
+                GapDetail(
+                    category="CREDIT",
+                    my_view_amount=f"{bg_credits:.2f}",
+                    showback_amount="0.00",
+                    cli_amount=f"{credit_cli_total:.2f}",
+                    gap=f"{max(credit_gap, 0):.2f}",
+                )
+            )
             if credit_gap > 0.01:
                 total_uncovered += credit_gap
-                suggested.append({
-                    "name": f"Credit-{bg.name}",
-                    "description": f"AWS credits pass-through for {bg.name}",
-                    "billing_group_arn": arn,
-                    "charge_type": "CREDIT",
-                    "flat_amount": round(-credit_gap, 2),
-                })
+                suggested.append(
+                    {
+                        "name": f"Credit-{bg.name}",
+                        "description": f"AWS credits pass-through for {bg.name}",
+                        "billing_group_arn": arn,
+                        "charge_type": "CREDIT",
+                        "flat_amount": round(-credit_gap, 2),
+                    }
+                )
 
-        bg_gaps.append(BillingGroupGap(
-            billing_group_name=bg.name,
-            billing_group_arn=arn,
-            primary_account_id=bg.primary_account_id,
-            my_view_total=f"{aws_cost:.2f}",
-            showback_total=f"{proforma:.2f}",
-            margin=f"{margin_val:.2f}",
-            gaps=gaps,
-            suggested_clis=suggested,
-        ))
+        bg_gaps.append(
+            BillingGroupGap(
+                billing_group_name=bg.name,
+                billing_group_arn=arn,
+                primary_account_id=bg.primary_account_id,
+                my_view_total=f"{aws_cost:.2f}",
+                showback_total=f"{proforma:.2f}",
+                margin=f"{margin_val:.2f}",
+                gaps=gaps,
+                suggested_clis=suggested,
+            )
+        )
 
     return GapAnalysisData(
         billing_groups=bg_gaps,
@@ -868,14 +930,38 @@ async def gap_analysis(demo: bool = False) -> GapAnalysisData:
             aws = float(bg.my_view_total)
             if aws > 0:
                 support_amt = round(aws * 0.10, 2)  # simulate 10% support
-                credit_amt = round(aws * 0.05, 2)   # simulate 5% credits
+                credit_amt = round(aws * 0.05, 2)  # simulate 5% credits
                 bg.gaps = [
-                    GapDetail(category="SUPPORT", my_view_amount=f"{support_amt:.2f}", showback_amount="0.00", cli_amount="0.00", gap=f"{support_amt:.2f}"),
-                    GapDetail(category="CREDIT", my_view_amount=f"{credit_amt:.2f}", showback_amount="0.00", cli_amount="0.00", gap=f"{credit_amt:.2f}"),
+                    GapDetail(
+                        category="SUPPORT",
+                        my_view_amount=f"{support_amt:.2f}",
+                        showback_amount="0.00",
+                        cli_amount="0.00",
+                        gap=f"{support_amt:.2f}",
+                    ),
+                    GapDetail(
+                        category="CREDIT",
+                        my_view_amount=f"{credit_amt:.2f}",
+                        showback_amount="0.00",
+                        cli_amount="0.00",
+                        gap=f"{credit_amt:.2f}",
+                    ),
                 ]
                 bg.suggested_clis = [
-                    {"name": f"Support-{bg.billing_group_name}", "description": f"AWS Business Support for {bg.billing_group_name}", "billing_group_arn": bg.billing_group_arn, "charge_type": "FEE", "flat_amount": support_amt},
-                    {"name": f"Credit-{bg.billing_group_name}", "description": f"AWS promotional credits for {bg.billing_group_name}", "billing_group_arn": bg.billing_group_arn, "charge_type": "CREDIT", "flat_amount": round(-credit_amt, 2)},
+                    {
+                        "name": f"Support-{bg.billing_group_name}",
+                        "description": f"AWS Business Support for {bg.billing_group_name}",
+                        "billing_group_arn": bg.billing_group_arn,
+                        "charge_type": "FEE",
+                        "flat_amount": support_amt,
+                    },
+                    {
+                        "name": f"Credit-{bg.billing_group_name}",
+                        "description": f"AWS promotional credits for {bg.billing_group_name}",
+                        "billing_group_arn": bg.billing_group_arn,
+                        "charge_type": "CREDIT",
+                        "flat_amount": round(-credit_amt, 2),
+                    },
                 ]
         data.total_uncovered = f"{sum(float(g.gap) for bg in data.billing_groups for g in bg.gaps):.2f}"
     return data
@@ -1049,14 +1135,18 @@ def _fetch_credit_tracker() -> CreditTrackerData:
         month_start = now.replace(day=1).strftime("%Y-%m-%d")
         credit_total = 0.0
         try:
-            r = _call_tool(client, "cost-explorer", {
-                "operation": "getCostAndUsage",
-                "start_date": prev_start,
-                "end_date": month_start,
-                "granularity": "MONTHLY",
-                "metrics": '["UnblendedCost"]',
-                "filter": '{"Dimensions": {"Key": "RECORD_TYPE", "Values": ["Credit", "Refund"]}}',
-            })
+            r = _call_tool(
+                client,
+                "cost-explorer",
+                {
+                    "operation": "getCostAndUsage",
+                    "start_date": prev_start,
+                    "end_date": month_start,
+                    "granularity": "MONTHLY",
+                    "metrics": '["UnblendedCost"]',
+                    "filter": '{"Dimensions": {"Key": "RECORD_TYPE", "Values": ["Credit", "Refund"]}}',
+                },
+            )
             results = _extract_results_by_time(r)
             if results:
                 amt = float(results[0].get("Total", {}).get("UnblendedCost", {}).get("Amount", "0"))
@@ -1089,23 +1179,24 @@ def _fetch_credit_tracker() -> CreditTrackerData:
         cli_credit_total = sum(
             abs(float(c.get("charge_details", {}).get("flat", {}).get("charge_value", 0)))
             for c in bg_clis
-            if c.get("charge_details", {}).get("type") == "CREDIT"
-            or "credit" in c.get("name", "").lower()
+            if c.get("charge_details", {}).get("type") == "CREDIT" or "credit" in c.get("name", "").lower()
         )
 
         unmodeled = max(bg_credits - cli_credit_total, 0)
         total_modeled += cli_credit_total
         total_unmodeled += unmodeled
 
-        bg_results.append(CreditBillingGroup(
-            billing_group_name=bg.name,
-            billing_group_arn=arn,
-            primary_account_id=bg.primary_account_id,
-            credit_amount=f"{bg_credits:.2f}",
-            cli_modeled_amount=f"{cli_credit_total:.2f}",
-            unmodeled_amount=f"{unmodeled:.2f}",
-            is_modeled=unmodeled < 0.01,
-        ))
+        bg_results.append(
+            CreditBillingGroup(
+                billing_group_name=bg.name,
+                billing_group_arn=arn,
+                primary_account_id=bg.primary_account_id,
+                credit_amount=f"{bg_credits:.2f}",
+                cli_modeled_amount=f"{cli_credit_total:.2f}",
+                unmodeled_amount=f"{unmodeled:.2f}",
+                is_modeled=unmodeled < 0.01,
+            )
+        )
 
     return CreditTrackerData(
         billing_groups=bg_results,
@@ -1145,6 +1236,7 @@ async def credit_tracker(demo: bool = False) -> CreditTrackerData:
 
 
 # ── CUR Export Manager ──────────────────────────────────────────────────────
+
 
 def _boto_session():
     profile = os.environ.get("AWS_PROFILE", None)
@@ -1233,7 +1325,9 @@ def _get_export_detail(client, export_arn: str) -> dict:
         return {}
 
 
-def _parse_export(export_ref: dict, export_detail: dict, bg_name_map: dict[str, str], bg_account_map: dict[str, str]) -> CurExportInfo:
+def _parse_export(
+    export_ref: dict, export_detail: dict, bg_name_map: dict[str, str], bg_account_map: dict[str, str]
+) -> CurExportInfo:
     """Parse a BCM Data Exports export reference + detail into our model."""
     # list_exports returns: ExportArn, ExportName, ExportStatus
     name = export_ref.get("ExportName", "")
@@ -1310,8 +1404,7 @@ def _fetch_cur_manager() -> CurManagerData:
 
     # Build billing group options for the create form
     bg_options = [
-        BillingGroupOption(name=bg.name, arn=bg.arn, primary_account_id=bg.primary_account_id)
-        for bg in billing_groups
+        BillingGroupOption(name=bg.name, arn=bg.arn, primary_account_id=bg.primary_account_id) for bg in billing_groups
     ]
 
     # Fetch billing views for the create form
@@ -1326,12 +1419,14 @@ def _fetch_cur_manager() -> CurManagerData:
             key = f"{vtype}-{src}"
             if vtype.startswith("BILLING_TRANSFER") and key not in seen:
                 seen.add(key)
-                billing_views.append(BillingViewInfo(
-                    arn=v.get("arn", ""),
-                    name=v.get("name", ""),
-                    view_type=vtype,
-                    source_account_id=src,
-                ))
+                billing_views.append(
+                    BillingViewInfo(
+                        arn=v.get("arn", ""),
+                        name=v.get("name", ""),
+                        view_type=vtype,
+                        source_account_id=src,
+                    )
+                )
     except Exception as e:
         logger.warning(f"Could not fetch billing views: {e}")
 
@@ -1407,7 +1502,7 @@ def _create_cur_export(input: CreateCurExportInput) -> CreateCurExportResult:
         "savings_plan_savings_plan_rate, savings_plan_start_time, "
         "savings_plan_total_commitment_to_date, savings_plan_used_commitment"
     )
-    query = f"SELECT {columns} FROM COST_AND_USAGE_REPORT"
+    query = "SELECT " + columns + " FROM COST_AND_USAGE_REPORT"  # nosec B608 - columns is a hardcoded constant
 
     # Resolve billing view ARN — look up from billing:ListBillingViews
     billing_view_arn = ""
@@ -1549,14 +1644,16 @@ def _bulk_create_missing(input: BulkCreateInput) -> BulkCreateResult:
     failed = []
     for bg_name in missing:
         for view in ["SHOWBACK", "MY_VIEW"]:
-            result = _create_cur_export(CreateCurExportInput(
-                billing_group_name=bg_name,
-                billing_group_arn=bg_arn_map.get(bg_name, ""),
-                s3_bucket=input.s3_bucket,
-                s3_prefix="cur-exports",
-                format=input.format,
-                billing_view=view,
-            ))
+            result = _create_cur_export(
+                CreateCurExportInput(
+                    billing_group_name=bg_name,
+                    billing_group_arn=bg_arn_map.get(bg_name, ""),
+                    s3_bucket=input.s3_bucket,
+                    s3_prefix="cur-exports",
+                    format=input.format,
+                    billing_view=view,
+                )
+            )
             if result.success:
                 created.append(result.export_name)
             else:
@@ -1601,20 +1698,24 @@ class CustomerReportsData(BaseModel):
     accounts: list[str]
 
 
-def _athena_query(query: str) -> str:
+def _athena_query(query: str, parameters: list[str] | None = None) -> str:
     """Submit Athena query and return the query execution ID."""
     client = _boto_session().client("athena")
-    resp = client.start_query_execution(
-        QueryString=query,
-        QueryExecutionContext={"Database": ATHENA_DATABASE},
-        ResultConfiguration={"OutputLocation": f"s3://{ATHENA_RESULTS_BUCKET}/"},
-    )
+    kwargs: dict = {
+        "QueryString": query,
+        "QueryExecutionContext": {"Database": ATHENA_DATABASE},
+        "ResultConfiguration": {"OutputLocation": f"s3://{ATHENA_RESULTS_BUCKET}/"},
+    }
+    if parameters:
+        kwargs["ExecutionParameters"] = parameters
+    resp = client.start_query_execution(**kwargs)
     return resp["QueryExecutionId"]
 
 
 def _athena_wait(query_id: str, timeout: int = 30) -> str:
     """Wait for Athena query to complete. Returns status."""
     import time
+
     client = _boto_session().client("athena")
     for _ in range(timeout):
         resp = client.get_query_execution(QueryExecutionId=query_id)
@@ -1652,13 +1753,13 @@ def _athena_results(query_id: str) -> list[dict]:
 
 def _list_customer_reports() -> CustomerReportsData:
     """Query Athena for available billing periods and accounts."""
-    query = f'''
-        SELECT "BILLING_PERIOD", line_item_usage_account_id,
-               line_item_usage_account_name, count(*) as cnt
-        FROM {ATHENA_TABLE}
-        GROUP BY "BILLING_PERIOD", line_item_usage_account_id, line_item_usage_account_name
-        ORDER BY "BILLING_PERIOD" DESC, line_item_usage_account_id
-    '''
+    query = (
+        'SELECT "BILLING_PERIOD", line_item_usage_account_id,'
+        " line_item_usage_account_name, count(*) as cnt"
+        " FROM " + ATHENA_TABLE +  # nosec B608 - ATHENA_TABLE is a module-level constant
+        ' GROUP BY "BILLING_PERIOD", line_item_usage_account_id, line_item_usage_account_name'
+        ' ORDER BY "BILLING_PERIOD" DESC, line_item_usage_account_id'
+    )
     qid = _athena_query(query)
     status = _athena_wait(qid)
     if status != "SUCCEEDED":
@@ -1674,12 +1775,14 @@ def _list_customer_reports() -> CustomerReportsData:
         period = r.get("BILLING_PERIOD", "")
         periods.add(period)
         accounts.add(acct)
-        reports.append(CustomerReportEntry(
-            billing_period=period,
-            account_id=acct,
-            account_name=r.get("line_item_usage_account_name", acct),
-            row_count=int(r.get("cnt", 0)),
-        ))
+        reports.append(
+            CustomerReportEntry(
+                billing_period=period,
+                account_id=acct,
+                account_name=r.get("line_item_usage_account_name", acct),
+                row_count=int(r.get("cnt", 0)),
+            )
+        )
     return CustomerReportsData(
         reports=reports,
         periods=sorted(periods, reverse=True),
@@ -1689,11 +1792,19 @@ def _list_customer_reports() -> CustomerReportsData:
 
 def _generate_customer_csv(billing_period: str, account_id: str | None) -> str:
     """Run Athena query filtered by period/account, return the S3 key of the CSV result."""
-    where = f"WHERE \"BILLING_PERIOD\" = '{billing_period}'"
+    import re
+
+    if not re.fullmatch(r"\d{4}-\d{2}", billing_period):
+        raise ValueError("Invalid billing_period format")
+    if account_id and not re.fullmatch(r"\d{12}", account_id):
+        raise ValueError("Invalid account_id format")
+
+    params = [billing_period]
+    query = "SELECT * FROM " + ATHENA_TABLE + ' WHERE "BILLING_PERIOD" = ?'  # nosec B608 - parameterized query
     if account_id:
-        where += f" AND line_item_usage_account_id = '{account_id}'"
-    query = f"SELECT * FROM {ATHENA_TABLE} {where}"
-    qid = _athena_query(query)
+        query += " AND line_item_usage_account_id = ?"
+        params.append(account_id)
+    qid = _athena_query(query, parameters=params)
     status = _athena_wait(qid, timeout=60)
     if status != "SUCCEEDED":
         raise Exception(f"Athena query failed: {status}")

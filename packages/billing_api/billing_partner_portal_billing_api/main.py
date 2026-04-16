@@ -1,8 +1,11 @@
 import asyncio
+import contextlib
 import json as json_mod
 import logging
 import os
+import threading
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 
 import boto3
@@ -60,8 +63,6 @@ class DashboardData(BaseModel):
     account_count: int
 
 
-import threading
-from concurrent.futures import ThreadPoolExecutor
 
 
 def _mcp_env():
@@ -129,10 +130,8 @@ def _reset_mcp_client():
     global _mcp_client
     with _mcp_lock:
         if _mcp_client is not None:
-            try:
+            with contextlib.suppress(Exception):
                 _mcp_client.__exit__(None, None, None)
-            except Exception:
-                pass
             _mcp_client = None
 
 
@@ -511,6 +510,7 @@ def _fetch_billing_conductor() -> BillingConductorData:
         if "pricing_plan_arn" in cp:
             try:
                 import ast
+
                 plan_arn = ast.literal_eval(cp).get("pricing_plan_arn", "")
             except Exception:
                 pass
@@ -588,7 +588,8 @@ def _fetch_finops() -> FinOpsData:
     # --- Helper closures for parallel execution ---
     def _account_service():
         r = _call_tool(
-            client, "cost-explorer",
+            client,
+            "cost-explorer",
             {
                 "operation": "getCostAndUsage",
                 "start_date": prev_start,
@@ -615,7 +616,9 @@ def _fetch_finops() -> FinOpsData:
         aws = sum(float(x.get("aws_cost", 0)) for x in reports)
         pf = sum(float(x.get("proforma_cost", 0)) for x in reports)
         if aws > 0 or pf > 0:
-            return MarginHistoryEntry(period=period, aws_cost=f"{aws:.2f}", proforma_cost=f"{pf:.2f}", margin=f"{pf - aws:.2f}")
+            return MarginHistoryEntry(
+                period=period, aws_cost=f"{aws:.2f}", proforma_cost=f"{pf:.2f}", margin=f"{pf - aws:.2f}"
+            )
         return None
 
     def _all_margins():
@@ -632,12 +635,22 @@ def _fetch_finops() -> FinOpsData:
             actual = float(b.get("calculated_spend", {}).get("actual_spend", {}).get("amount", "0"))
             forecast = float(b.get("calculated_spend", {}).get("forecasted_spend", {}).get("amount", "0"))
             pct = (actual / limit * 100) if limit > 0 else 0
-            out.append(BudgetInfo(name=b.get("budget_name", ""), budget_type=b.get("budget_type", ""), limit_amount=f"{limit:.2f}", actual_spend=f"{actual:.2f}", forecasted_spend=f"{forecast:.2f}", pct_used=f"{pct:.1f}"))
+            out.append(
+                BudgetInfo(
+                    name=b.get("budget_name", ""),
+                    budget_type=b.get("budget_type", ""),
+                    limit_amount=f"{limit:.2f}",
+                    actual_spend=f"{actual:.2f}",
+                    forecasted_spend=f"{forecast:.2f}",
+                    pct_used=f"{pct:.1f}",
+                )
+            )
         return out
 
     def _credits():
         r = _call_tool(
-            client, "cost-explorer",
+            client,
+            "cost-explorer",
             {
                 "operation": "getCostAndUsage",
                 "start_date": prev_start,
@@ -655,7 +668,8 @@ def _fetch_finops() -> FinOpsData:
 
     def _anomalies():
         r = _call_tool(
-            client, "cost-anomaly",
+            client,
+            "cost-anomaly",
             {"start_date": (now - timedelta(days=30)).strftime("%Y-%m-%d"), "end_date": now.strftime("%Y-%m-%d")},
         )
         data = r.get("data", r)
@@ -663,7 +677,11 @@ def _fetch_finops() -> FinOpsData:
 
     # Run all 5 data fetches in parallel (margin history itself parallelizes 6 calls internally)
     account_service_costs, margin_history, budgets, credits_amount, anomaly_count = _parallel(
-        _account_service, _all_margins, _budgets, _credits, _anomalies,
+        _account_service,
+        _all_margins,
+        _budgets,
+        _credits,
+        _anomalies,
     )
 
     return FinOpsData(
@@ -1720,7 +1738,6 @@ async def bulk_create_missing(input: BulkCreateInput) -> BulkCreateResult:
 
 # ── Customer Reports ────────────────────────────────────────────────────────
 
-import io
 
 from fastapi.responses import StreamingResponse as RawStreamingResponse
 

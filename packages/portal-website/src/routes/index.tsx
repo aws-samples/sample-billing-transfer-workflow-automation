@@ -14,8 +14,16 @@ import {
   KeyValuePairs,
 } from '@cloudscape-design/components';
 
-const Skeleton = ({ width = 'w-32', height = 'h-7' }: { width?: string; height?: string }) => (
-  <div className={`relative overflow-hidden ${width} ${height} rounded bg-gray-200`}>
+const Skeleton = ({
+  width = 'w-32',
+  height = 'h-7',
+}: {
+  width?: string;
+  height?: string;
+}) => (
+  <div
+    className={`relative overflow-hidden ${width} ${height} rounded bg-gray-200`}
+  >
     <div className="absolute inset-0 -translate-x-full animate-[shimmer_2s_infinite] bg-gradient-to-r from-transparent via-white/60 to-transparent" />
   </div>
 );
@@ -245,7 +253,8 @@ function HomePage() {
                         {activeTransfers}
                       </Box>
                       <Box variant="small" color="text-body-secondary">
-                        {loading ? '…' : (data?.accountCount ?? 0)} linked accounts
+                        {loading ? '…' : (data?.accountCount ?? 0)} linked
+                        accounts
                       </Box>
                     </SpaceBetween>
                   ),
@@ -290,7 +299,11 @@ function HomePage() {
               />
             ) : (
               <Box padding="l" textAlign="center" color="text-body-secondary">
-                {loading ? <Skeleton width="w-48" height="h-5" /> : 'No cost data available'}
+                {loading ? (
+                  <Skeleton width="w-48" height="h-5" />
+                ) : (
+                  'No cost data available'
+                )}
               </Box>
             )}
           </Container>
@@ -322,7 +335,11 @@ function HomePage() {
               />
             ) : (
               <Box padding="l" textAlign="center" color="text-body-secondary">
-                {loading ? <Skeleton width="w-48" height="h-5" /> : 'No service data available'}
+                {loading ? (
+                  <Skeleton width="w-48" height="h-5" />
+                ) : (
+                  'No service data available'
+                )}
               </Box>
             )}
           </Container>
@@ -363,68 +380,101 @@ function HomePage() {
             </Box>
           ) : (
             <>
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="border-b border-gray-200 text-left text-gray-500 text-xs uppercase tracking-wider">
-                  <th className="py-2 pr-4 font-medium">
-                    <div>Billing Group</div>
-                    <div className="text-[10px] normal-case tracking-normal text-gray-400">Account #</div>
-                  </th>
-                  <th className="py-2 pr-4 font-medium">Status</th>
-                  <th className="py-2 pr-4 font-medium text-right">Cost</th>
-                  <th className="py-2 pr-4 font-medium text-right">Revenue</th>
-                  <th className="py-2 pr-4 font-medium text-right">Margin</th>
-                  <th className="py-2 font-medium text-right">Margin %</th>
-                </tr>
-              </thead>
-              <tbody>
-                {transfer!.transfers.map((item, i) => {
-                  const m = parseFloat(item.margin);
-                  const cost = parseFloat(item.myViewCost);
-                  const pct = cost > 0 ? ((m / cost) * 100).toFixed(1) : '0.0';
-                  const color = m >= 0 ? 'text-green-600' : 'text-red-600';
-                  return (
-                    <tr key={i} className={`border-b border-gray-100 ${i % 2 === 1 ? 'bg-gray-50' : ''}`}>
-                      <td className="py-3 pr-4">
-                        <div className="font-semibold text-gray-900">{item.billSourceName}</div>
-                        <div className="text-xs text-gray-400">{item.billSourceAccount}</div>
-                      </td>
-                      <td className="py-3 pr-4">
-                        <span className="inline-flex items-center gap-1 text-green-600">
-                          <span className="w-2 h-2 rounded-full bg-green-500" />
-                          {item.status}
-                        </span>
-                      </td>
-                      <td className="py-3 pr-4 text-right">{fmt(item.myViewCost)}</td>
-                      <td className="py-3 pr-4 text-right">{fmt(item.showbackCost)}</td>
-                      <td className={`py-3 pr-4 text-right font-semibold ${color}`}>{fmt(item.margin)}</td>
-                      <td className={`py-3 text-right ${color}`}>{pct}%</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-              <tfoot>
-                {(() => {
-                  const totalCost = parseFloat(transfer!.totalMyView);
-                  const totalMargin = parseFloat(transfer!.totalMargin);
-                  const totalPct = totalCost > 0 ? ((totalMargin / totalCost) * 100).toFixed(1) : '0.0';
-                  const color = totalMargin >= 0 ? 'text-green-600' : 'text-red-600';
-                  return (
-                    <tr className="border-t-2 border-gray-300 font-semibold">
-                      <td className="py-3 pr-4">TOTAL</td>
-                      <td className="py-3 pr-4" />
-                      <td className="py-3 pr-4 text-right">{fmt(transfer!.totalMyView)}</td>
-                      <td className="py-3 pr-4 text-right">{fmt(transfer!.totalShowback)}</td>
-                      <td className={`py-3 pr-4 text-right ${color}`}>{fmt(transfer!.totalMargin)}</td>
-                      <td className={`py-3 text-right ${color}`}>{totalPct}%</td>
-                    </tr>
-                  );
-                })()}
-              </tfoot>
-            </table>
-            <div className="mt-3 pt-3 border-t border-gray-100 text-[11px] text-gray-400">
-              Margin = Revenue (Showback) − Cost (My View) &nbsp;·&nbsp; Margin % = Margin ÷ Cost × 100
-            </div>
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b border-gray-200 text-left text-gray-500 text-xs uppercase tracking-wider">
+                    <th className="py-2 pr-4 font-medium">
+                      <div>Billing Group</div>
+                      <div className="text-[10px] normal-case tracking-normal text-gray-400">
+                        Account #
+                      </div>
+                    </th>
+                    <th className="py-2 pr-4 font-medium">Status</th>
+                    <th className="py-2 pr-4 font-medium text-right">Cost</th>
+                    <th className="py-2 pr-4 font-medium text-right">
+                      Revenue
+                    </th>
+                    <th className="py-2 pr-4 font-medium text-right">Margin</th>
+                    <th className="py-2 font-medium text-right">Margin %</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {transfer!.transfers.map((item, i) => {
+                    const m = parseFloat(item.margin);
+                    const cost = parseFloat(item.myViewCost);
+                    const pct =
+                      cost > 0 ? ((m / cost) * 100).toFixed(1) : '0.0';
+                    const color = m >= 0 ? 'text-green-600' : 'text-red-600';
+                    return (
+                      <tr
+                        key={i}
+                        className={`border-b border-gray-100 ${i % 2 === 1 ? 'bg-gray-50' : ''}`}
+                      >
+                        <td className="py-3 pr-4">
+                          <div className="font-semibold text-gray-900">
+                            {item.billSourceName}
+                          </div>
+                          <div className="text-xs text-gray-400">
+                            {item.billSourceAccount}
+                          </div>
+                        </td>
+                        <td className="py-3 pr-4">
+                          <span className="inline-flex items-center gap-1 text-green-600">
+                            <span className="w-2 h-2 rounded-full bg-green-500" />
+                            {item.status}
+                          </span>
+                        </td>
+                        <td className="py-3 pr-4 text-right">
+                          {fmt(item.myViewCost)}
+                        </td>
+                        <td className="py-3 pr-4 text-right">
+                          {fmt(item.showbackCost)}
+                        </td>
+                        <td
+                          className={`py-3 pr-4 text-right font-semibold ${color}`}
+                        >
+                          {fmt(item.margin)}
+                        </td>
+                        <td className={`py-3 text-right ${color}`}>{pct}%</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+                <tfoot>
+                  {(() => {
+                    const totalCost = parseFloat(transfer!.totalMyView);
+                    const totalMargin = parseFloat(transfer!.totalMargin);
+                    const totalPct =
+                      totalCost > 0
+                        ? ((totalMargin / totalCost) * 100).toFixed(1)
+                        : '0.0';
+                    const color =
+                      totalMargin >= 0 ? 'text-green-600' : 'text-red-600';
+                    return (
+                      <tr className="border-t-2 border-gray-300 font-semibold">
+                        <td className="py-3 pr-4">TOTAL</td>
+                        <td className="py-3 pr-4" />
+                        <td className="py-3 pr-4 text-right">
+                          {fmt(transfer!.totalMyView)}
+                        </td>
+                        <td className="py-3 pr-4 text-right">
+                          {fmt(transfer!.totalShowback)}
+                        </td>
+                        <td className={`py-3 pr-4 text-right ${color}`}>
+                          {fmt(transfer!.totalMargin)}
+                        </td>
+                        <td className={`py-3 text-right ${color}`}>
+                          {totalPct}%
+                        </td>
+                      </tr>
+                    );
+                  })()}
+                </tfoot>
+              </table>
+              <div className="mt-3 pt-3 border-t border-gray-100 text-[11px] text-gray-400">
+                Margin = Revenue (Showback) − Cost (My View) &nbsp;·&nbsp;
+                Margin % = Margin ÷ Cost × 100
+              </div>
             </>
           )}
         </Container>

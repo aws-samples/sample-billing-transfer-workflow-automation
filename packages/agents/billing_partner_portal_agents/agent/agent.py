@@ -22,12 +22,14 @@ BEDROCK_MODEL_ID = os.environ.get("BEDROCK_MODEL_ID", "amazon.nova-pro-v1:0")
 
 def _get_model():
     from strands.models.bedrock import BedrockModel
+
     streaming = "nova" not in BEDROCK_MODEL_ID.lower()
     return BedrockModel(model_id=BEDROCK_MODEL_ID, streaming=streaming)
 
 
 def _boto(service):
     import boto3
+
     return boto3.Session(profile_name=AWS_PROFILE, region_name=AWS_REGION).client(service)
 
 

@@ -46,6 +46,8 @@ runtime-config.json
 # Internal docs (not for partners)
 SECURITY.md
 SECURITY.pdf
+SECURITY_SCAN_REPORT.md
+SECURITY_SCAN_REPORT.pdf
 SETUP.md
 docs/PROJECT_STATUS.md
 docs/DEMO_SCRIPT.md

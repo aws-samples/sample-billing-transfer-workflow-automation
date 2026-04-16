@@ -42,3 +42,10 @@ runtime-config.json
 # Environment
 .env
 .kiro/
+
+# Internal docs (not for partners)
+SECURITY.md
+SECURITY.pdf
+SETUP.md
+docs/PROJECT_STATUS.md
+packages/billing_api/SECURITY.md

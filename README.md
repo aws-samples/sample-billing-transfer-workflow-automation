@@ -133,8 +133,8 @@ uv sync
 export AWS_PROFILE=your-billing-profile
 export AWS_REGION=us-east-1
 
-# Option B: Use Isengard (Amazon internal)
-ada credentials update --profile tb-dp-cli --account <BILL_RECEIVER_ACCOUNT_ID> --role Admin --provider isengard
+# Option B: Amazon internal only
+# ada credentials update --profile tb-dp-cli --account <BILL_RECEIVER_ACCOUNT_ID> --role Admin --provider isengard
 ```
 
 Copy and edit the environment file:

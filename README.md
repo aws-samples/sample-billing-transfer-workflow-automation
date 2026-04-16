@@ -104,20 +104,71 @@ packages/
 └── common/             Shared CDK constructs
 ```
 
-## Getting Started
+## Running Locally
+
+### Prerequisites
+
+- **Node.js 20+** and **pnpm** (`npm install -g pnpm`)
+- **Python 3.12+** and **uv** (`pip install uv`)
+- **AWS CLI** configured with credentials for a bill-receiver account
+- **AWS services access**: Billing Conductor, Cost Explorer, BCM Data Exports, Athena, S3
+
+### 1. Clone and install
 
 ```bash
-# Install dependencies
+git clone <repository-url>
+cd billing-transfer-automation-portal
+
+# Install frontend dependencies
 pnpm install
 
-# Federate credentials (bill receiver account)
-ada credentials update --profile tb-dp-cli --account 793332877332 --role Admin --provider isengard
-
-# Start backend + frontend
-pnpm nx run @billing-partner-portal/portal-website:serve-local --skip-nx-cache
-
-# Open http://localhost:4200
+# Install Python dependencies
+uv sync
 ```
+
+### 2. Configure AWS credentials
+
+```bash
+# Option A: Use an existing AWS profile
+export AWS_PROFILE=your-billing-profile
+export AWS_REGION=us-east-1
+
+# Option B: Use Isengard (Amazon internal)
+ada credentials update --profile tb-dp-cli --account <BILL_RECEIVER_ACCOUNT_ID> --role Admin --provider isengard
+```
+
+Copy and edit the environment file:
+
+```bash
+cp .env.example .env
+# Edit .env with your AWS_PROFILE, AWS_REGION, and Athena settings
+```
+
+### 3. Start the backend
+
+```bash
+cd packages/billing_api
+uvicorn billing_partner_portal_billing_api.main:app --reload --port 8000
+```
+
+The backend launches the MCP server automatically on first request. Verify at http://localhost:8000/echo?message=hello
+
+### 4. Start the frontend
+
+```bash
+# In a separate terminal, from the project root
+pnpm nx run @billing-partner-portal/portal-website:serve-local --skip-nx-cache
+```
+
+Open http://localhost:4200
+
+### 5. (Optional) Run both with one command
+
+```bash
+pnpm nx run @billing-partner-portal/portal-website:serve-local --skip-nx-cache
+```
+
+This starts both the backend (port 8000) and frontend (port 4200) together.
 
 ## Documentation
 

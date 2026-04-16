@@ -6,7 +6,6 @@ import {
   Container,
   Box,
   ColumnLayout,
-  Spinner,
   StatusIndicator,
   Table,
   BarChart,
@@ -25,6 +24,19 @@ import {
   Input,
 } from '@cloudscape-design/components';
 import { createFileRoute } from '@tanstack/react-router';
+
+const Skeleton = ({ width = 'w-32', height = 'h-7' }: { width?: string; height?: string }) => (
+  <div className={`relative overflow-hidden ${width} ${height} rounded bg-gray-200`}>
+    <div className="absolute inset-0 -translate-x-full animate-[shimmer_2s_infinite] bg-gradient-to-r from-transparent via-white/60 to-transparent" />
+  </div>
+);
+
+const KpiSkeleton = () => (
+  <SpaceBetween size="xxs" direction="vertical">
+    <Skeleton width="w-40" height="h-9" />
+    <Skeleton width="w-36" height="h-4" />
+  </SpaceBetween>
+);
 import { useBillingApiClient } from '../hooks/useBillingApiClient';
 import type { DashboardData } from '../generated/billing-api/types.gen';
 
@@ -339,7 +351,7 @@ function PartnerDashboard() {
                 {
                   label: 'AWS cost (My View)',
                   value: transferLoading ? (
-                    <Spinner />
+                    <KpiSkeleton />
                   ) : (
                     <Box variant="h1" fontSize="display-l" fontWeight="bold">
                       {transferData ? fmt(transferData.totalMyView) : '—'}
@@ -353,7 +365,7 @@ function PartnerDashboard() {
                 {
                   label: 'Pro forma (Showback)',
                   value: transferLoading ? (
-                    <Spinner />
+                    <KpiSkeleton />
                   ) : (
                     <Box variant="h1" fontSize="display-l" fontWeight="bold">
                       {transferData ? fmt(transferData.totalShowback) : '—'}
@@ -367,7 +379,7 @@ function PartnerDashboard() {
                 {
                   label: 'Margin',
                   value: transferLoading ? (
-                    <Spinner />
+                    <KpiSkeleton />
                   ) : (
                     <SpaceBetween size="xxs" direction="vertical">
                       <Box
@@ -410,7 +422,7 @@ function PartnerDashboard() {
                 {
                   label: 'Active transfers',
                   value: transferLoading ? (
-                    <Spinner />
+                    <KpiSkeleton />
                   ) : (
                     <SpaceBetween size="xxs" direction="vertical">
                       <Box variant="h1" fontSize="display-l" fontWeight="bold">
@@ -474,111 +486,68 @@ function PartnerDashboard() {
                 height={280}
                 hideFilter
               />
-              <Table
-                columnDefinitions={[
-                  {
-                    id: 'name',
-                    header: 'Billing group',
-                    cell: (item) => (
-                      <Box fontWeight="bold">{item.accountName}</Box>
-                    ),
-                    width: 200,
-                  },
-                  {
-                    id: 'account',
-                    header: 'Account',
-                    cell: (item) => (
-                      <Box variant="code" fontSize="body-s">
-                        {item.accountId}
-                      </Box>
-                    ),
-                    width: 140,
-                  },
-                  {
-                    id: 'myView',
-                    header: <Box textAlign="right">AWS cost</Box>,
-                    cell: (item) => (
-                      <Box textAlign="right">{fmt(item.myViewCost)}</Box>
-                    ),
-                    width: 130,
-                  },
-                  {
-                    id: 'showback',
-                    header: <Box textAlign="right">Pro forma</Box>,
-                    cell: (item) => (
-                      <Box textAlign="right">{fmt(item.showbackCost)}</Box>
-                    ),
-                    width: 130,
-                  },
-                  {
-                    id: 'margin',
-                    header: <Box textAlign="right">Margin</Box>,
-                    cell: (item) => {
-                      const m = parseFloat(item.margin);
-                      return (
-                        <Box
-                          textAlign="right"
-                          fontWeight="bold"
-                          color={
-                            m >= 0 ? 'text-status-success' : 'text-status-error'
-                          }
-                        >
-                          {fmt(item.margin)}
-                        </Box>
-                      );
-                    },
-                    width: 130,
-                  },
-                  {
-                    id: 'pct',
-                    header: <Box textAlign="right">Margin %</Box>,
-                    cell: (item) => {
-                      const cost = parseFloat(item.myViewCost);
-                      const m = parseFloat(item.margin);
-                      const pct =
-                        cost > 0 ? ((m / cost) * 100).toFixed(1) : '0.0';
-                      return (
-                        <Box
-                          textAlign="right"
-                          color={
-                            m >= 0 ? 'text-status-success' : 'text-status-error'
-                          }
-                        >
-                          {pct}%
-                        </Box>
-                      );
-                    },
-                    width: 100,
-                  },
-                ]}
-                items={transferData.accountCosts}
-                sortingDisabled
-                variant="embedded"
-                stripedRows
-                footer={
-                  <Box textAlign="right" padding={{ right: 'l' }}>
-                    <SpaceBetween direction="horizontal" size="xl">
-                      <Box color="text-body-secondary">
-                        <b>Total AWS cost:</b> {fmt(transferData.totalMyView)}
-                      </Box>
-                      <Box color="text-body-secondary">
-                        <b>Total pro forma:</b>{' '}
-                        {fmt(transferData.totalShowback)}
-                      </Box>
-                      <Box
-                        fontWeight="heavy"
-                        color={
-                          parseFloat(transferData.totalMargin) >= 0
-                            ? 'text-status-success'
-                            : 'text-status-error'
-                        }
-                      >
-                        Total margin: {fmt(transferData.totalMargin)}
-                      </Box>
-                    </SpaceBetween>
-                  </Box>
-                }
-              />
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b border-gray-200 text-left text-gray-500 text-xs uppercase tracking-wider">
+                    <th className="py-2 pr-4 font-medium">
+                      <div>Billing Group</div>
+                      <div className="text-[10px] normal-case tracking-normal text-gray-400">Account #</div>
+                    </th>
+                    <th className="py-2 pr-4 font-medium">Status</th>
+                    <th className="py-2 pr-4 font-medium text-right">Cost</th>
+                    <th className="py-2 pr-4 font-medium text-right">Revenue</th>
+                    <th className="py-2 pr-4 font-medium text-right">Margin</th>
+                    <th className="py-2 font-medium text-right">Margin %</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {transferData.accountCosts.map((item, i) => {
+                    const m = parseFloat(item.margin);
+                    const cost = parseFloat(item.myViewCost);
+                    const pct = cost > 0 ? ((m / cost) * 100).toFixed(1) : '0.0';
+                    const color = m >= 0 ? 'text-green-600' : 'text-red-600';
+                    return (
+                      <tr key={i} className={`border-b border-gray-100 ${i % 2 === 1 ? 'bg-gray-50' : ''}`}>
+                        <td className="py-3 pr-4">
+                          <div className="font-semibold text-gray-900">{item.accountName}</div>
+                          <div className="text-xs text-gray-400">{item.accountId}</div>
+                        </td>
+                        <td className="py-3 pr-4">
+                          <span className="inline-flex items-center gap-1 text-green-600">
+                            <span className="w-2 h-2 rounded-full bg-green-500" />
+                            ACTIVE
+                          </span>
+                        </td>
+                        <td className="py-3 pr-4 text-right">{fmt(item.myViewCost)}</td>
+                        <td className="py-3 pr-4 text-right">{fmt(item.showbackCost)}</td>
+                        <td className={`py-3 pr-4 text-right font-semibold ${color}`}>{fmt(item.margin)}</td>
+                        <td className={`py-3 text-right ${color}`}>{pct}%</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+                <tfoot>
+                  {(() => {
+                    const totalCost = parseFloat(transferData.totalMyView);
+                    const totalMargin = parseFloat(transferData.totalMargin);
+                    const totalPct = totalCost > 0 ? ((totalMargin / totalCost) * 100).toFixed(1) : '0.0';
+                    const color = totalMargin >= 0 ? 'text-green-600' : 'text-red-600';
+                    return (
+                      <tr className="border-t-2 border-gray-300 font-semibold">
+                        <td className="py-3 pr-4">TOTAL</td>
+                        <td className="py-3 pr-4" />
+                        <td className="py-3 pr-4 text-right">{fmt(transferData.totalMyView)}</td>
+                        <td className="py-3 pr-4 text-right">{fmt(transferData.totalShowback)}</td>
+                        <td className={`py-3 pr-4 text-right ${color}`}>{fmt(transferData.totalMargin)}</td>
+                        <td className={`py-3 text-right ${color}`}>{totalPct}%</td>
+                      </tr>
+                    );
+                  })()}
+                </tfoot>
+              </table>
+              <div className="mt-3 pt-3 border-t border-gray-100 text-[11px] text-gray-400">
+                Margin = Revenue (Showback) − Cost (My View) · Margin % = Margin ÷ Cost × 100
+              </div>
             </SpaceBetween>
           </Container>
         )}
@@ -602,7 +571,6 @@ function PartnerDashboard() {
                   id: 'bg',
                   header: 'Billing group',
                   cell: (item: any) => <Box fontWeight="bold">{item.name}</Box>,
-                  width: 200,
                 },
                 {
                   id: 'support',
@@ -615,7 +583,6 @@ function PartnerDashboard() {
                         Not configured
                       </StatusIndicator>
                     ),
-                  width: 160,
                 },
                 {
                   id: 'credits',
@@ -628,7 +595,6 @@ function PartnerDashboard() {
                         Not configured
                       </StatusIndicator>
                     ),
-                  width: 160,
                 },
                 {
                   id: 'coverage',
@@ -644,7 +610,6 @@ function PartnerDashboard() {
                       />
                     );
                   },
-                  width: 160,
                 },
                 {
                   id: 'action',
@@ -767,7 +732,6 @@ function PartnerDashboard() {
                     cell: (item: CreditBillingGroup) => (
                       <Box fontWeight="bold">{item.billingGroupName}</Box>
                     ),
-                    width: 200,
                   },
                   {
                     id: 'account',
@@ -775,15 +739,13 @@ function PartnerDashboard() {
                     cell: (item: CreditBillingGroup) => (
                       <Box variant="code">{item.primaryAccountId}</Box>
                     ),
-                    width: 150,
                   },
                   {
                     id: 'credits',
-                    header: <Box textAlign="right">Credits (My View)</Box>,
+                    header: 'Credits (My View)',
                     cell: (item: CreditBillingGroup) => (
                       <Box textAlign="right">{fmt(item.creditAmount)}</Box>
                     ),
-                    width: 140,
                   },
                   {
                     id: 'modeled',
@@ -791,7 +753,6 @@ function PartnerDashboard() {
                     cell: (item: CreditBillingGroup) => (
                       <Box textAlign="right">{fmt(item.cliModeledAmount)}</Box>
                     ),
-                    width: 130,
                   },
                   {
                     id: 'status',
@@ -804,7 +765,6 @@ function PartnerDashboard() {
                           Not visible — ${item.unmodeledAmount} unmodeled
                         </Badge>
                       ),
-                    width: 220,
                   },
                   {
                     id: 'action',
@@ -833,7 +793,6 @@ function PartnerDashboard() {
                           Model as CLI
                         </Button>
                       ) : null,
-                    width: 120,
                   },
                 ]}
                 items={creditTracker.billingGroups}
@@ -1009,7 +968,7 @@ function PartnerDashboard() {
                     textAlign="center"
                     color="text-body-secondary"
                   >
-                    {loading ? <Spinner /> : 'No monthly data available'}
+                    {loading ? <Skeleton width="w-48" height="h-5" /> : 'No monthly data available'}
                   </Box>
                 ),
             },
@@ -1037,7 +996,7 @@ function PartnerDashboard() {
                     textAlign="center"
                     color="text-body-secondary"
                   >
-                    {loading ? <Spinner /> : 'No service data available'}
+                    {loading ? <Skeleton width="w-48" height="h-5" /> : 'No service data available'}
                   </Box>
                 ),
             },
@@ -1046,7 +1005,7 @@ function PartnerDashboard() {
 
         {/* Billing Transfers */}
         {transferData && transferData.transfers.length > 0 && (
-          <Table
+          <Container
             header={
               <Header
                 variant="h2"
@@ -1055,49 +1014,33 @@ function PartnerDashboard() {
                 Billing transfers
               </Header>
             }
-            columnDefinitions={[
-              {
-                id: 'name',
-                header: 'Bill-source name',
-                cell: (item) => (
-                  <Box fontWeight="bold">{item.billSourceName}</Box>
-                ),
-                width: 250,
-              },
-              {
-                id: 'account',
-                header: 'Account',
-                cell: (item) => (
-                  <Box variant="code" fontSize="body-s">
-                    {item.billSourceAccount}
-                  </Box>
-                ),
-                width: 150,
-              },
-              {
-                id: 'status',
-                header: 'Status',
-                cell: (item) => (
-                  <StatusIndicator
-                    type={item.status === 'ACTIVE' ? 'success' : 'stopped'}
-                  >
-                    {item.status}
-                  </StatusIndicator>
-                ),
-                width: 130,
-              },
-              {
-                id: 'date',
-                header: 'Effective Date',
-                cell: (item) => item.effectiveDate || '—',
-                width: 150,
-              },
-            ]}
-            items={transferData.transfers}
-            sortingDisabled
-            variant="container"
-            stripedRows
-          />
+          >
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b border-gray-200 text-left text-gray-500 text-xs uppercase tracking-wider">
+                  <th className="py-2 pr-4 font-medium">Bill-source name</th>
+                  <th className="py-2 pr-4 font-medium">Account</th>
+                  <th className="py-2 pr-4 font-medium">Status</th>
+                  <th className="py-2 font-medium">Effective Date</th>
+                </tr>
+              </thead>
+              <tbody>
+                {transferData.transfers.map((item, i) => (
+                  <tr key={i} className={`border-b border-gray-100 ${i % 2 === 1 ? 'bg-gray-50' : ''}`}>
+                    <td className="py-3 pr-4 font-semibold text-gray-900">{item.billSourceName}</td>
+                    <td className="py-3 pr-4 font-mono text-xs text-gray-600">{item.billSourceAccount}</td>
+                    <td className="py-3 pr-4">
+                      <span className="inline-flex items-center gap-1 text-green-600">
+                        <span className="w-2 h-2 rounded-full bg-green-500" />
+                        {item.status}
+                      </span>
+                    </td>
+                    <td className="py-3 text-gray-600">{item.effectiveDate || '—'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </Container>
         )}
 
         {/* Financial Operations */}
@@ -1209,13 +1152,11 @@ function PartnerDashboard() {
                     id: 'name',
                     header: 'Budget',
                     cell: (b) => <Box fontWeight="bold">{b.name}</Box>,
-                    width: 200,
                   },
                   {
                     id: 'type',
                     header: 'Type',
                     cell: (b) => <Badge color="blue">{b.budgetType}</Badge>,
-                    width: 100,
                   },
                   {
                     id: 'limit',
@@ -1223,7 +1164,6 @@ function PartnerDashboard() {
                     cell: (b) => (
                       <Box textAlign="right">{fmt(b.limitAmount)}</Box>
                     ),
-                    width: 120,
                   },
                   {
                     id: 'actual',
@@ -1231,7 +1171,6 @@ function PartnerDashboard() {
                     cell: (b) => (
                       <Box textAlign="right">{fmt(b.actualSpend)}</Box>
                     ),
-                    width: 120,
                   },
                   {
                     id: 'forecast',
@@ -1239,7 +1178,6 @@ function PartnerDashboard() {
                     cell: (b) => (
                       <Box textAlign="right">{fmt(b.forecastedSpend)}</Box>
                     ),
-                    width: 120,
                   },
                   {
                     id: 'pct',
@@ -1260,7 +1198,6 @@ function PartnerDashboard() {
                         />
                       );
                     },
-                    width: 160,
                   },
                 ]}
                 items={finOps.budgets}
@@ -1289,19 +1226,16 @@ function PartnerDashboard() {
                 id: 'account',
                 header: 'Account',
                 cell: (i) => <Box variant="code">{i.accountId}</Box>,
-                width: 160,
               },
               {
                 id: 'service',
                 header: 'Service',
                 cell: (i) => i.service,
-                width: 300,
               },
               {
                 id: 'amount',
                 header: 'Cost (USD)',
                 cell: (i) => <Box fontWeight="bold">{fmt(i.amount)}</Box>,
-                width: 130,
               },
             ]}
             items={finOps.accountServiceCosts}
@@ -1345,7 +1279,6 @@ function PartnerDashboard() {
                           id: 'name',
                           header: 'Rule Name',
                           cell: (r) => <Box fontWeight="bold">{r.name}</Box>,
-                          width: 200,
                         },
                         {
                           id: 'type',
@@ -1355,13 +1288,11 @@ function PartnerDashboard() {
                               {r.type}
                             </Badge>
                           ),
-                          width: 120,
                         },
                         {
                           id: 'scope',
                           header: 'Scope',
                           cell: (r) => r.scope,
-                          width: 120,
                         },
                         {
                           id: 'pct',
@@ -1371,7 +1302,6 @@ function PartnerDashboard() {
                               {r.modifier_percentage}%
                             </Box>
                           ),
-                          width: 100,
                         },
                         {
                           id: 'service',
@@ -1416,25 +1346,21 @@ function PartnerDashboard() {
                 id: 'name',
                 header: 'Name',
                 cell: (item) => <Box fontWeight="bold">{item.name}</Box>,
-                width: 180,
               },
               {
                 id: 'desc',
                 header: 'Description',
                 cell: (item) => item.description,
-                width: 200,
               },
               {
                 id: 'bg',
                 header: 'Billing Group',
                 cell: (item) => item.billingGroupName,
-                width: 180,
               },
               {
                 id: 'account',
                 header: 'Account',
                 cell: (item) => <Box variant="code">{item.accountId}</Box>,
-                width: 140,
               },
               {
                 id: 'type',
@@ -1452,7 +1378,6 @@ function PartnerDashboard() {
                     {item.chargeType}
                   </Badge>
                 ),
-                width: 100,
               },
               {
                 id: 'value',
@@ -1466,7 +1391,6 @@ function PartnerDashboard() {
                         : '—'}
                   </Box>
                 ),
-                width: 100,
               },
             ]}
             items={conductorData.customLineItems}
@@ -1489,7 +1413,6 @@ function PartnerDashboard() {
                 id: 'name',
                 header: 'Name',
                 cell: (item) => <Box fontWeight="bold">{item.name}</Box>,
-                width: 220,
               },
               {
                 id: 'status',
@@ -1499,7 +1422,6 @@ function PartnerDashboard() {
                     {item.status}
                   </Badge>
                 ),
-                width: 100,
               },
               {
                 id: 'primaryAccount',
@@ -1507,19 +1429,16 @@ function PartnerDashboard() {
                 cell: (item) => (
                   <Box variant="code">{item.primaryAccountId}</Box>
                 ),
-                width: 160,
               },
               {
                 id: 'members',
                 header: 'Members',
                 cell: (item) => item.size,
-                width: 100,
               },
               {
                 id: 'type',
                 header: 'Type',
                 cell: () => <Badge color="blue">Billing Transfer</Badge>,
-                width: 150,
               },
             ]}
             items={data.billingGroups}

@@ -60,7 +60,7 @@ This is repeated monthly for every customer.
 
 ```
 ┌─────────────────────────────────────────────────────────────┐
-│                    Billing Partner Portal                     │
+│                    Billing Transfer Automation Portal                     │
 │                                                               │
 │  ┌──────────────┐  ┌──────────────┐  ┌────────────────────┐ │
 │  │ CUR Export    │  │ Customer     │  │ Pro Forma Gap      │ │

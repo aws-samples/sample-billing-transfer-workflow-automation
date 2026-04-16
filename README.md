@@ -1,4 +1,4 @@
-# Billing Partner Portal
+# Billing Transfer Automation Portal
 
 An operational dashboard for AWS Distributors and Partners managing billing transfers across multiple downstream customers. Replaces manual AWS console workflows with automated tooling for margin analysis, credit visibility, CUR management, and pro forma gap remediation.
 

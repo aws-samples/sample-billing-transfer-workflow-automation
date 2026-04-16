@@ -60,6 +60,10 @@ class DashboardData(BaseModel):
     account_count: int
 
 
+import threading
+from concurrent.futures import ThreadPoolExecutor
+
+
 def _mcp_env():
     return {
         **os.environ,
@@ -87,44 +91,122 @@ def _mcp_text(result) -> str:
     return str(result)
 
 
-def _build_mcp_client():
-    from mcp.client.stdio import StdioServerParameters, stdio_client
-    from strands.tools.mcp.mcp_client import MCPClient
+# ---------------------------------------------------------------------------
+# Persistent MCP client singleton — avoids subprocess cold-start per request
+# ---------------------------------------------------------------------------
+_mcp_client = None
+_mcp_lock = threading.Lock()
 
-    def transport():
-        return stdio_client(
-            server=StdioServerParameters(
-                command="uvx",
-                args=["awslabs.billing-cost-management-mcp-server@latest"],
-                env=_mcp_env(),
+
+def _get_mcp_client():
+    """Return a long-lived MCP client, creating it on first use."""
+    global _mcp_client
+    if _mcp_client is not None:
+        return _mcp_client
+    with _mcp_lock:
+        if _mcp_client is not None:
+            return _mcp_client
+        from mcp.client.stdio import StdioServerParameters, stdio_client
+        from strands.tools.mcp.mcp_client import MCPClient
+
+        def transport():
+            return stdio_client(
+                server=StdioServerParameters(
+                    command="uvx",
+                    args=["awslabs.billing-cost-management-mcp-server@latest"],
+                    env=_mcp_env(),
+                )
             )
-        )
 
-    return MCPClient(transport)
+        client = MCPClient(transport)
+        client.__enter__()
+        _mcp_client = client
+        return _mcp_client
+
+
+def _reset_mcp_client():
+    """Close and reset the MCP client (e.g. on error)."""
+    global _mcp_client
+    with _mcp_lock:
+        if _mcp_client is not None:
+            try:
+                _mcp_client.__exit__(None, None, None)
+            except Exception:
+                pass
+            _mcp_client = None
+
+
+def _build_mcp_client():
+    """Legacy wrapper — returns the singleton client in a no-op context manager."""
+    return _get_mcp_client()
 
 
 def _call_tool(client, name: str, arguments: dict | None = None) -> dict:
     """Call an MCP tool and return parsed JSON."""
-    result = client.call_tool_sync(tool_use_id=name, name=name, arguments=arguments or {})
-    text = _mcp_text(result)
-    return json_mod.loads(text)
+    try:
+        result = client.call_tool_sync(tool_use_id=name, name=name, arguments=arguments or {})
+        text = _mcp_text(result)
+        return json_mod.loads(text)
+    except Exception:
+        # If the subprocess died, reset and retry once
+        _reset_mcp_client()
+        client = _get_mcp_client()
+        result = client.call_tool_sync(tool_use_id=name, name=name, arguments=arguments or {})
+        text = _mcp_text(result)
+        return json_mod.loads(text)
+
+
+# ---------------------------------------------------------------------------
+# TTL cache for slow-changing data (billing groups, pricing plans/rules)
+# ---------------------------------------------------------------------------
+_cache: dict[str, tuple[float, object]] = {}
+_cache_lock = threading.Lock()
+_CACHE_TTL = 120  # seconds
+
+
+def _cached(key: str, fn, ttl: int = _CACHE_TTL):
+    """Return cached value if fresh, otherwise call fn() and cache the result."""
+    import time
+
+    now = time.time()
+    with _cache_lock:
+        if key in _cache and now - _cache[key][0] < ttl:
+            return _cache[key][1]
+    value = fn()
+    with _cache_lock:
+        _cache[key] = (now, value)
+    return value
+
+
+# ---------------------------------------------------------------------------
+# Parallel MCP tool calls
+# ---------------------------------------------------------------------------
+_tool_executor = ThreadPoolExecutor(max_workers=6)
+
+
+def _parallel(*fns):
+    """Run callables concurrently and return results in order."""
+    futures = [_tool_executor.submit(fn) for fn in fns]
+    return [f.result() for f in futures]
 
 
 def _fetch_dashboard() -> DashboardData:
-    client = _build_mcp_client()
-    with client:
-        billing_groups = _fetch_billing_groups(client)
-        account_count = _fetch_account_count(client, len(billing_groups))
-        monthly_costs, total_current = _fetch_monthly_costs(client)
-        service_costs = _fetch_service_costs(client)
+    client = _get_mcp_client()
+    billing_groups = _cached("billing_groups", lambda: _fetch_billing_groups(client))
 
-        return DashboardData(
-            billing_groups=billing_groups,
-            monthly_costs=monthly_costs,
-            service_costs=service_costs,
-            total_current_month=total_current,
-            account_count=account_count,
-        )
+    account_count, (monthly_costs, total_current), service_costs = _parallel(
+        lambda: _fetch_account_count(client, len(billing_groups)),
+        lambda: _fetch_monthly_costs(client),
+        lambda: _fetch_service_costs(client),
+    )
+
+    return DashboardData(
+        billing_groups=billing_groups,
+        monthly_costs=monthly_costs,
+        service_costs=service_costs,
+        total_current_month=total_current,
+        account_count=account_count,
+    )
 
 
 def _fetch_billing_groups(client) -> list[BillingGroup]:
@@ -355,279 +437,242 @@ class FinOpsData(BaseModel):
 
 
 def _fetch_transfer_dashboard() -> TransferDashboardData:
-    client = _build_mcp_client()
-    with client:
-        billing_groups = _fetch_billing_groups(client)
-        bg_map = {bg.arn: bg for bg in billing_groups}
+    client = _get_mcp_client()
+    billing_groups = _cached("billing_groups", lambda: _fetch_billing_groups(client))
+    bg_map = {bg.arn: bg for bg in billing_groups}
 
-        # Get margin data — try current period, fall back to previous month if empty
-        cost_reports = _call_tool(client, "list-billing-group-cost-reports")
+    # Get margin data — try current period, fall back to previous month if empty
+    cost_reports = _call_tool(client, "list-billing-group-cost-reports")
+    reports = cost_reports.get("data", {}).get("billing_group_cost_reports", [])
+    all_zero = all(float(r.get("aws_cost", 0)) == 0 for r in reports)
+    if all_zero and reports:
+        prev = (datetime.now() - timedelta(days=1)).strftime("%Y-%m")
+        cost_reports = _call_tool(client, "list-billing-group-cost-reports", {"billing_period": prev})
         reports = cost_reports.get("data", {}).get("billing_group_cost_reports", [])
-        all_zero = all(float(r.get("aws_cost", 0)) == 0 for r in reports)
-        if all_zero and reports:
-            prev = (datetime.now() - timedelta(days=1)).strftime("%Y-%m")
-            cost_reports = _call_tool(client, "list-billing-group-cost-reports", {"billing_period": prev})
-            reports = cost_reports.get("data", {}).get("billing_group_cost_reports", [])
 
-        transfers = []
-        account_costs = []
-        total_my = 0.0
-        total_show = 0.0
+    transfers = []
+    account_costs = []
+    total_my = 0.0
+    total_show = 0.0
+    total_margin = 0.0
 
-        for r in reports:
-            arn = r.get("arn", "")
-            bg = bg_map.get(arn)
-            name = bg.name if bg else arn
-            account_id = bg.primary_account_id if bg else ""
-            status = bg.status if bg else "UNKNOWN"
+    for r in reports:
+        arn = r.get("arn", "")
+        bg = bg_map.get(arn)
+        name = bg.name if bg else arn
+        account_id = bg.primary_account_id if bg else ""
+        status = bg.status if bg else "UNKNOWN"
 
-            aws_cost = float(r.get("aws_cost", 0))
-            proforma = float(r.get("proforma_cost", 0))
-            margin = float(r.get("margin", 0))
+        aws_cost = float(r.get("aws_cost", 0))
+        proforma = float(r.get("proforma_cost", 0))
+        margin = float(r.get("margin", 0))
 
-            total_my += aws_cost
-            total_show += proforma
+        total_my += aws_cost
+        total_show += proforma
+        total_margin += margin
 
-            transfers.append(
-                TransferInfo(
-                    bill_source_account=account_id,
-                    bill_source_name=name,
-                    status=status,
-                    effective_date="",
-                )
+        transfers.append(
+            TransferInfo(
+                bill_source_account=account_id,
+                bill_source_name=name,
+                status=status,
+                effective_date="",
             )
-            account_costs.append(
-                AccountCost(
-                    account_id=account_id,
-                    account_name=name,
-                    my_view_cost=f"{aws_cost:.2f}",
-                    showback_cost=f"{proforma:.2f}",
-                    margin=f"{margin:.2f}",
-                )
-            )
-
-        return TransferDashboardData(
-            transfers=transfers,
-            account_costs=account_costs,
-            total_my_view=f"{total_my:.2f}",
-            total_showback=f"{total_show:.2f}",
-            total_margin=f"{total_my - total_show:.2f}",
         )
+        account_costs.append(
+            AccountCost(
+                account_id=account_id,
+                account_name=name,
+                my_view_cost=f"{aws_cost:.2f}",
+                showback_cost=f"{proforma:.2f}",
+                margin=f"{margin:.2f}",
+            )
+        )
+
+    return TransferDashboardData(
+        transfers=transfers,
+        account_costs=account_costs,
+        total_my_view=f"{total_my:.2f}",
+        total_showback=f"{total_show:.2f}",
+        total_margin=f"{total_margin:.2f}",
+    )
 
 
 def _fetch_billing_conductor() -> BillingConductorData:
-    client = _build_mcp_client()
-    with client:
-        bg_map = {bg.arn: bg.name for bg in _fetch_billing_groups(client)}
+    client = _get_mcp_client()
+    bgs = _cached("billing_groups", lambda: _fetch_billing_groups(client))
+    bg_name_map = {bg.arn: bg.name for bg in bgs}
 
-        # Map pricing plan ARN -> list of billing group names
-        bgs = _fetch_billing_groups(client)
-        plan_to_bgs: dict[str, list[str]] = {}
-        for bg in bgs:
-            # computation_preference is a stringified dict like "{'pricing_plan_arn': '...'}"
-            cp = bg.computation_preference
-            plan_arn = ""
-            if "pricing_plan_arn" in cp:
-                try:
-                    import ast
-
-                    plan_arn = ast.literal_eval(cp).get("pricing_plan_arn", "")
-                except Exception:
-                    pass
-            if plan_arn:
-                plan_to_bgs.setdefault(plan_arn, []).append(f"{bg.name} ({bg.primary_account_id})")
-
-        # Get all pricing rules indexed by ARN
-        rules_raw = _call_tool(client, "list-pricing-rules")
-        all_rules = {r.get("arn", ""): r for r in rules_raw.get("data", {}).get("pricing_rules", [])}
-
-        # Pricing plans + resolve rule ARNs to full rule objects
-        plans_raw = _call_tool(client, "list-pricing-plans")
-        plans = []
-        for p in plans_raw.get("data", {}).get("pricing_plans", []):
-            arn = p.get("arn", "")
-            rules = []
+    # Map pricing plan ARN -> list of billing group names
+    plan_to_bgs: dict[str, list[str]] = {}
+    for bg in bgs:
+        cp = bg.computation_preference
+        plan_arn = ""
+        if "pricing_plan_arn" in cp:
             try:
-                refs = _call_tool(client, "list-pricing-rules-for-plan", {"pricing_plan_arn": arn})
-                for rule_arn in refs.get("data", {}).get("pricing_rule_arns", []):
-                    r = all_rules.get(rule_arn, {})
-                    if r:
-                        rules.append(
-                            {
-                                "name": r.get("name", ""),
-                                "type": r.get("type", ""),
-                                "scope": r.get("scope", ""),
-                                "modifier_percentage": r.get("modifier_percentage", 0),
-                                "service": r.get("service") or "All",
-                            }
-                        )
+                import ast
+                plan_arn = ast.literal_eval(cp).get("pricing_plan_arn", "")
             except Exception:
                 pass
-            plans.append(
-                PricingPlanInfo(
-                    arn=arn,
-                    name=p.get("name", ""),
-                    description=p.get("description") or "",
-                    size=p.get("size", 0),
-                    rules=rules,
-                    billing_groups=plan_to_bgs.get(arn, []),
-                )
-            )
+        if plan_arn:
+            plan_to_bgs.setdefault(plan_arn, []).append(f"{bg.name} ({bg.primary_account_id})")
 
-        # Custom line items
-        bg_name_map = {bg.arn: bg.name for bg in bgs}
-        cli_raw = _call_tool(client, "list-custom-line-items")
-        items = []
-        for c in cli_raw.get("data", {}).get("custom_line_items", []):
-            charge = c.get("charge_details", {})
-            pct = charge.get("percentage", {}).get("percentage_value") if charge.get("percentage") else None
-            flat = charge.get("flat", {}).get("charge_value") if charge.get("flat") else None
-            items.append(
-                CustomLineItemInfo(
-                    name=c.get("name", ""),
-                    description=c.get("description", ""),
-                    account_id=c.get("account_id", ""),
-                    billing_group_name=bg_name_map.get(c.get("billing_group_arn", ""), c.get("billing_group_arn", "")),
-                    charge_type=charge.get("type", ""),
-                    percentage=pct,
-                    flat_amount=flat,
-                )
-            )
+    # Fetch pricing rules, plans, and CLIs in parallel
+    rules_raw, plans_raw, cli_raw = _parallel(
+        lambda: _call_tool(client, "list-pricing-rules"),
+        lambda: _call_tool(client, "list-pricing-plans"),
+        lambda: _call_tool(client, "list-custom-line-items"),
+    )
 
-        return BillingConductorData(pricing_plans=plans, custom_line_items=items)
+    all_rules = {r.get("arn", ""): r for r in rules_raw.get("data", {}).get("pricing_rules", [])}
+
+    # Pricing plans + resolve rule ARNs to full rule objects
+    plans = []
+    for p in plans_raw.get("data", {}).get("pricing_plans", []):
+        arn = p.get("arn", "")
+        rules = []
+        try:
+            refs = _call_tool(client, "list-pricing-rules-for-plan", {"pricing_plan_arn": arn})
+            for rule_arn in refs.get("data", {}).get("pricing_rule_arns", []):
+                r = all_rules.get(rule_arn, {})
+                if r:
+                    rules.append(
+                        {
+                            "name": r.get("name", ""),
+                            "type": r.get("type", ""),
+                            "scope": r.get("scope", ""),
+                            "modifier_percentage": r.get("modifier_percentage", 0),
+                            "service": r.get("service") or "All",
+                        }
+                    )
+        except Exception:
+            pass
+        plans.append(
+            PricingPlanInfo(
+                arn=arn,
+                name=p.get("name", ""),
+                description=p.get("description") or "",
+                size=p.get("size", 0),
+                rules=rules,
+                billing_groups=plan_to_bgs.get(arn, []),
+            )
+        )
+
+    # Custom line items
+    items = []
+    for c in cli_raw.get("data", {}).get("custom_line_items", []):
+        charge = c.get("charge_details", {})
+        pct = charge.get("percentage", {}).get("percentage_value") if charge.get("percentage") else None
+        flat = charge.get("flat", {}).get("charge_value") if charge.get("flat") else None
+        items.append(
+            CustomLineItemInfo(
+                name=c.get("name", ""),
+                description=c.get("description", ""),
+                account_id=c.get("account_id", ""),
+                billing_group_name=bg_name_map.get(c.get("billing_group_arn", ""), c.get("billing_group_arn", "")),
+                charge_type=charge.get("type", ""),
+                percentage=pct,
+                flat_amount=flat,
+            )
+        )
+
+    return BillingConductorData(pricing_plans=plans, custom_line_items=items)
 
 
 def _fetch_finops() -> FinOpsData:
-    client = _build_mcp_client()
-    with client:
-        now = datetime.now()
-        month_start = now.replace(day=1).strftime("%Y-%m-%d")
-        prev_start = (now.replace(day=1) - timedelta(days=1)).replace(day=1).strftime("%Y-%m-%d")
+    client = _get_mcp_client()
+    now = datetime.now()
+    month_start = now.replace(day=1).strftime("%Y-%m-%d")
+    prev_start = (now.replace(day=1) - timedelta(days=1)).replace(day=1).strftime("%Y-%m-%d")
 
-        # 1. Top account+service costs (previous month for complete data)
-        account_service_costs = []
-        try:
-            r = _call_tool(
-                client,
-                "cost-explorer",
-                {
-                    "operation": "getCostAndUsage",
-                    "start_date": prev_start,
-                    "end_date": month_start,
-                    "granularity": "MONTHLY",
-                    "metrics": '["UnblendedCost"]',
-                    "group_by": '[{"Type": "DIMENSION", "Key": "LINKED_ACCOUNT"}, {"Type": "DIMENSION", "Key": "SERVICE"}]',
-                },
-            )
-            results = _extract_results_by_time(r)
-            if results:
-                for g in results[0].get("Groups", []):
-                    amt = float(g.get("Metrics", {}).get("UnblendedCost", {}).get("Amount", "0"))
-                    if amt > 0.01:
-                        keys = g.get("Keys", ["", ""])
-                        account_service_costs.append(
-                            AccountServiceCost(
-                                account_id=keys[0],
-                                service=keys[1],
-                                amount=f"{amt:.2f}",
-                            )
-                        )
-                account_service_costs.sort(key=lambda x: float(x.amount), reverse=True)
-                account_service_costs = account_service_costs[:20]
-        except Exception as e:
-            logger.error(f"_fetch_finops account_service error: {e}")
-
-        # 2. Historical margin (last 6 months)
-        margin_history = []
-        try:
-            for i in range(6, 0, -1):
-                d = now.replace(day=1) - timedelta(days=30 * i)
-                period = d.strftime("%Y-%m")
-                r = _call_tool(client, "list-billing-group-cost-reports", {"billing_period": period})
-                reports = r.get("data", {}).get("billing_group_cost_reports", [])
-                aws = sum(float(x.get("aws_cost", 0)) for x in reports)
-                pf = sum(float(x.get("proforma_cost", 0)) for x in reports)
-                if aws > 0 or pf > 0:
-                    margin_history.append(
-                        MarginHistoryEntry(
-                            period=period,
-                            aws_cost=f"{aws:.2f}",
-                            proforma_cost=f"{pf:.2f}",
-                            margin=f"{pf - aws:.2f}",
-                        )
-                    )
-        except Exception as e:
-            logger.error(f"_fetch_finops margin_history error: {e}")
-
-        # 3. Budgets
-        budgets = []
-        try:
-            r = _call_tool(client, "budgets", {})
-            data = r.get("data", r)
-            for b in data.get("budgets", []):
-                limit = float(b.get("budget_limit", {}).get("amount", "0"))
-                actual = float(b.get("calculated_spend", {}).get("actual_spend", {}).get("amount", "0"))
-                forecast = float(b.get("calculated_spend", {}).get("forecasted_spend", {}).get("amount", "0"))
-                pct = (actual / limit * 100) if limit > 0 else 0
-                budgets.append(
-                    BudgetInfo(
-                        name=b.get("budget_name", ""),
-                        budget_type=b.get("budget_type", ""),
-                        limit_amount=f"{limit:.2f}",
-                        actual_spend=f"{actual:.2f}",
-                        forecasted_spend=f"{forecast:.2f}",
-                        pct_used=f"{pct:.1f}",
-                    )
-                )
-        except Exception as e:
-            logger.error(f"_fetch_finops budgets error: {e}")
-
-        # 4. Credits
-        credits_amount = "0.00"
-        try:
-            r = _call_tool(
-                client,
-                "cost-explorer",
-                {
-                    "operation": "getCostAndUsage",
-                    "start_date": prev_start,
-                    "end_date": month_start,
-                    "granularity": "MONTHLY",
-                    "metrics": '["UnblendedCost"]',
-                    "filter": '{"Dimensions": {"Key": "RECORD_TYPE", "Values": ["Credit", "Refund"]}}',
-                },
-            )
-            results = _extract_results_by_time(r)
-            if results:
-                amt = results[0].get("Total", {}).get("UnblendedCost", {}).get("Amount", "0")
-                credits_amount = f"{abs(float(amt)):.2f}"
-        except Exception as e:
-            logger.error(f"_fetch_finops credits error: {e}")
-
-        # 5. Anomalies
-        anomaly_count = 0
-        try:
-            r = _call_tool(
-                client,
-                "cost-anomaly",
-                {
-                    "start_date": (now - timedelta(days=30)).strftime("%Y-%m-%d"),
-                    "end_date": now.strftime("%Y-%m-%d"),
-                },
-            )
-            data = r.get("data", r)
-            anomalies = data.get("anomalies", [])
-            anomaly_count = len(anomalies)
-        except Exception as e:
-            logger.error(f"_fetch_finops anomalies error: {e}")
-
-        return FinOpsData(
-            account_service_costs=account_service_costs,
-            margin_history=margin_history,
-            budgets=budgets,
-            credits_amount=credits_amount,
-            anomaly_count=anomaly_count,
+    # --- Helper closures for parallel execution ---
+    def _account_service():
+        r = _call_tool(
+            client, "cost-explorer",
+            {
+                "operation": "getCostAndUsage",
+                "start_date": prev_start,
+                "end_date": month_start,
+                "granularity": "MONTHLY",
+                "metrics": '["UnblendedCost"]',
+                "group_by": '[{"Type": "DIMENSION", "Key": "LINKED_ACCOUNT"}, {"Type": "DIMENSION", "Key": "SERVICE"}]',
+            },
         )
+        costs = []
+        results = _extract_results_by_time(r)
+        if results:
+            for g in results[0].get("Groups", []):
+                amt = float(g.get("Metrics", {}).get("UnblendedCost", {}).get("Amount", "0"))
+                if amt > 0.01:
+                    keys = g.get("Keys", ["", ""])
+                    costs.append(AccountServiceCost(account_id=keys[0], service=keys[1], amount=f"{amt:.2f}"))
+            costs.sort(key=lambda x: float(x.amount), reverse=True)
+        return costs[:20]
+
+    def _margin_for_period(period):
+        r = _call_tool(client, "list-billing-group-cost-reports", {"billing_period": period})
+        reports = r.get("data", {}).get("billing_group_cost_reports", [])
+        aws = sum(float(x.get("aws_cost", 0)) for x in reports)
+        pf = sum(float(x.get("proforma_cost", 0)) for x in reports)
+        if aws > 0 or pf > 0:
+            return MarginHistoryEntry(period=period, aws_cost=f"{aws:.2f}", proforma_cost=f"{pf:.2f}", margin=f"{pf - aws:.2f}")
+        return None
+
+    def _all_margins():
+        periods = [(now.replace(day=1) - timedelta(days=30 * i)).strftime("%Y-%m") for i in range(6, 0, -1)]
+        futures = [_tool_executor.submit(_margin_for_period, p) for p in periods]
+        return [f.result() for f in futures if f.result() is not None]
+
+    def _budgets():
+        r = _call_tool(client, "budgets", {})
+        data = r.get("data", r)
+        out = []
+        for b in data.get("budgets", []):
+            limit = float(b.get("budget_limit", {}).get("amount", "0"))
+            actual = float(b.get("calculated_spend", {}).get("actual_spend", {}).get("amount", "0"))
+            forecast = float(b.get("calculated_spend", {}).get("forecasted_spend", {}).get("amount", "0"))
+            pct = (actual / limit * 100) if limit > 0 else 0
+            out.append(BudgetInfo(name=b.get("budget_name", ""), budget_type=b.get("budget_type", ""), limit_amount=f"{limit:.2f}", actual_spend=f"{actual:.2f}", forecasted_spend=f"{forecast:.2f}", pct_used=f"{pct:.1f}"))
+        return out
+
+    def _credits():
+        r = _call_tool(
+            client, "cost-explorer",
+            {
+                "operation": "getCostAndUsage",
+                "start_date": prev_start,
+                "end_date": month_start,
+                "granularity": "MONTHLY",
+                "metrics": '["UnblendedCost"]',
+                "filter": '{"Dimensions": {"Key": "RECORD_TYPE", "Values": ["Credit", "Refund"]}}',
+            },
+        )
+        results = _extract_results_by_time(r)
+        if results:
+            amt = results[0].get("Total", {}).get("UnblendedCost", {}).get("Amount", "0")
+            return f"{abs(float(amt)):.2f}"
+        return "0.00"
+
+    def _anomalies():
+        r = _call_tool(
+            client, "cost-anomaly",
+            {"start_date": (now - timedelta(days=30)).strftime("%Y-%m-%d"), "end_date": now.strftime("%Y-%m-%d")},
+        )
+        data = r.get("data", r)
+        return len(data.get("anomalies", []))
+
+    # Run all 5 data fetches in parallel (margin history itself parallelizes 6 calls internally)
+    account_service_costs, margin_history, budgets, credits_amount, anomaly_count = _parallel(
+        _account_service, _all_margins, _budgets, _credits, _anomalies,
+    )
+
+    return FinOpsData(
+        account_service_costs=account_service_costs,
+        margin_history=[m for m in margin_history if m is not None],
+        budgets=budgets,
+        credits_amount=credits_amount,
+        anomaly_count=anomaly_count,
+    )
 
 
 @app.get("/dashboard")
@@ -746,8 +791,8 @@ class GapAnalysisData(BaseModel):
 
 def _fetch_gap_analysis() -> GapAnalysisData:
     """Compare My View vs Showback per billing group and identify uncovered gaps."""
-    client = _build_mcp_client()
-    with client:
+    client = _get_mcp_client()
+    if True:
         billing_groups = _fetch_billing_groups(client)
         bg_map = {bg.arn: bg for bg in billing_groups}
 
@@ -1114,8 +1159,8 @@ class CreditTrackerData(BaseModel):
 
 def _fetch_credit_tracker() -> CreditTrackerData:
     """Per-billing-group credit visibility with CLI modeling status."""
-    client = _build_mcp_client()
-    with client:
+    client = _get_mcp_client()
+    if True:
         billing_groups = _fetch_billing_groups(client)
         bg_map = {bg.arn: bg for bg in billing_groups}
 
@@ -1381,9 +1426,8 @@ def _parse_export(
 def _fetch_cur_manager() -> CurManagerData:
     """Fetch all CUR exports and identify billing groups without exports."""
     # Get billing groups via MCP
-    mcp = _build_mcp_client()
-    with mcp:
-        billing_groups = _fetch_billing_groups(mcp)
+    client = _get_mcp_client()
+    billing_groups = _cached("billing_groups", lambda: _fetch_billing_groups(client))
 
     bg_name_map = {bg.arn: bg.name for bg in billing_groups}
     bg_account_map = {bg.arn: bg.primary_account_id for bg in billing_groups}
@@ -1756,8 +1800,9 @@ def _list_customer_reports() -> CustomerReportsData:
     query = (
         'SELECT "BILLING_PERIOD", line_item_usage_account_id,'
         " line_item_usage_account_name, count(*) as cnt"
-        " FROM " + ATHENA_TABLE +  # nosec B608 - ATHENA_TABLE is a module-level constant
-        ' GROUP BY "BILLING_PERIOD", line_item_usage_account_id, line_item_usage_account_name'
+        " FROM "
+        + ATHENA_TABLE  # nosec B608 - ATHENA_TABLE is a module-level constant
+        + ' GROUP BY "BILLING_PERIOD", line_item_usage_account_id, line_item_usage_account_name'
         ' ORDER BY "BILLING_PERIOD" DESC, line_item_usage_account_id'
     )
     qid = _athena_query(query)

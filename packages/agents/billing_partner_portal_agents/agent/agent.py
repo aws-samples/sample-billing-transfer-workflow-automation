@@ -1,5 +1,5 @@
 """
-Billing Partner Portal - Agent
+Billing Transfer Automation Portal - Agent
 
 Direct boto3 tools for Nova Pro compatibility.
 Switch BEDROCK_MODEL_ID to Claude when channel restriction is lifted.
@@ -81,7 +81,7 @@ def list_budgets() -> str:
     return _clean(_boto("budgets").describe_budgets(AccountId=os.environ.get("AWS_ACCOUNT_ID", "")))
 
 
-SYSTEM_PROMPT = """You are the AWS Billing Partner Portal assistant.
+SYSTEM_PROMPT = """You are the AWS Billing Transfer Automation Portal assistant.
 You help AWS distributors manage billing transfers and understand costs.
 
 RULES:

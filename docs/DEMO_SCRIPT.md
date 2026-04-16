@@ -1,4 +1,4 @@
-# Billing Partner Portal — Demo Script
+# Billing Transfer Automation Portal — Demo Script
 
 ## Opening (30 seconds)
 

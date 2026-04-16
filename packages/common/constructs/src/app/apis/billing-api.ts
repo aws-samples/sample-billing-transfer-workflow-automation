@@ -25,12 +25,15 @@ import {
   AnyPrincipal,
 } from 'aws-cdk-lib/aws-iam';
 import { IUserPool } from 'aws-cdk-lib/aws-cognito';
+import { Queue, QueueEncryption } from 'aws-cdk-lib/aws-sqs';
+import { Key } from 'aws-cdk-lib/aws-kms';
 import {
   ApiIntegrations,
   IntegrationBuilder,
   RestApiIntegration,
 } from '../../core/api/utils.js';
 import { AddCorsPreflightAspect, RestApi } from '../../core/api/rest-api.js';
+import { suppressRules } from '../../core/checkov.js';
 import {
   OPERATION_DETAILS,
   Operations,
@@ -101,7 +104,25 @@ export class BillingApi<
         },
       },
       buildDefaultIntegration: (op, props: FunctionProps) => {
-        const handler = new Function(scope, `BillingApi${op}Handler`, props);
+        const dlq = new Queue(scope, `BillingApi${op}DLQ`, {
+          retentionPeriod: Duration.days(14),
+          encryption: QueueEncryption.KMS_MANAGED,
+        });
+        const envKey = new Key(scope, `BillingApi${op}EnvKey`, {
+          enableKeyRotation: true,
+          description: `KMS key for ${op} Lambda env vars`,
+        });
+        const handler = new Function(scope, `BillingApi${op}Handler`, {
+          ...props,
+          reservedConcurrentExecutions: 10,
+          deadLetterQueue: dlq,
+          environmentEncryption: envKey,
+        });
+        suppressRules(
+          handler,
+          ['CKV_AWS_117'],
+          'API Lambdas call AWS APIs directly; VPC adds latency and NAT cost with no security benefit',
+        );
         rc.grantReadAppConfig(handler);
         const stack = Stack.of(scope);
         handler.addLayers(

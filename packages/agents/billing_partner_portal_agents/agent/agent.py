@@ -78,7 +78,7 @@ def list_custom_line_items() -> str:
 @tool
 def list_budgets() -> str:
     """List all AWS budgets."""
-    return _clean(_boto("budgets").describe_budgets(AccountId=os.environ.get("AWS_ACCOUNT_ID", "793332877332")))
+    return _clean(_boto("budgets").describe_budgets(AccountId=os.environ.get("AWS_ACCOUNT_ID", "")))
 
 
 SYSTEM_PROMPT = """You are the AWS Billing Partner Portal assistant.

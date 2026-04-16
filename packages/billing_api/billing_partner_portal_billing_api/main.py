@@ -1583,9 +1583,9 @@ import io
 
 from fastapi.responses import StreamingResponse as RawStreamingResponse
 
-ATHENA_DATABASE = "billing_portal_cur"
-ATHENA_TABLE = "cur_data"
-ATHENA_RESULTS_BUCKET = "billing-portal-athena-results-793332877332"
+ATHENA_DATABASE = os.environ.get("ATHENA_DATABASE", "billing_portal_cur")
+ATHENA_TABLE = os.environ.get("ATHENA_TABLE", "cur_data")
+ATHENA_RESULTS_BUCKET = os.environ.get("ATHENA_RESULTS_BUCKET", "")
 
 
 class CustomerReportEntry(BaseModel):

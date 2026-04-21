@@ -178,6 +178,9 @@ function PartnerDashboard() {
   const [creditFormAmount, setCreditFormAmount] = useState('');
   const [loading, setLoading] = useState(true);
   const [transferLoading, setTransferLoading] = useState(true);
+  const [showAllTransfers, setShowAllTransfers] = useState(false);
+  const [showAllMargin, setShowAllMargin] = useState(false);
+  const PD_PAGE = 10;
   const [, setConductorLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -513,7 +516,10 @@ function PartnerDashboard() {
                   </tr>
                 </thead>
                 <tbody>
-                  {transferData.accountCosts.map((item, i) => {
+                  {(showAllMargin
+                    ? transferData.accountCosts
+                    : transferData.accountCosts.slice(0, PD_PAGE)
+                  ).map((item, i) => {
                     const m = parseFloat(item.margin);
                     const cost = parseFloat(item.myViewCost);
                     const pct =
@@ -589,6 +595,18 @@ function PartnerDashboard() {
                 Margin = Revenue (Showback) − Cost (My View) · Margin % = Margin
                 ÷ Cost × 100
               </div>
+              {transferData.accountCosts.length > PD_PAGE && (
+                <div className="mt-2 text-center">
+                  <button
+                    className="text-sm text-blue-600 hover:underline cursor-pointer"
+                    onClick={() => setShowAllMargin(!showAllMargin)}
+                  >
+                    {showAllMargin
+                      ? 'Show less'
+                      : `View all ${transferData.accountCosts.length} billing groups`}
+                  </button>
+                </div>
+              )}
             </SpaceBetween>
           </Container>
         )}
@@ -1074,7 +1092,10 @@ function PartnerDashboard() {
                 </tr>
               </thead>
               <tbody>
-                {transferData.transfers.map((item, i) => (
+                {(showAllTransfers
+                  ? transferData.transfers
+                  : transferData.transfers.slice(0, PD_PAGE)
+                ).map((item, i) => (
                   <tr
                     key={i}
                     className={`border-b border-gray-100 ${i % 2 === 1 ? 'bg-gray-50' : ''}`}
@@ -1098,6 +1119,18 @@ function PartnerDashboard() {
                 ))}
               </tbody>
             </table>
+            {transferData.transfers.length > PD_PAGE && (
+              <div className="mt-2 text-center">
+                <button
+                  className="text-sm text-blue-600 hover:underline cursor-pointer"
+                  onClick={() => setShowAllTransfers(!showAllTransfers)}
+                >
+                  {showAllTransfers
+                    ? 'Show less'
+                    : `View all ${transferData.transfers.length} transfers`}
+                </button>
+              </div>
+            )}
           </Container>
         )}
 

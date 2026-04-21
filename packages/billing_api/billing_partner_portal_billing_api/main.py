@@ -4,6 +4,7 @@ import json as json_mod
 import logging
 import os
 import threading
+import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
@@ -1084,7 +1085,9 @@ def _apply_cli(cli: ApplyCliInput) -> ApplyCliResult:
 def _apply_all_clis(input: ApplyAllClisInput) -> ApplyAllClisResult:
     created = []
     failed = []
-    for cli in input.clis:
+    for i, cli in enumerate(input.clis):
+        if i > 0 and i % 5 == 0:
+            time.sleep(0.5)  # Throttle: 5 CLIs then pause to avoid rate limits
         result = _apply_cli(cli)
         if result.success:
             created.append(cli.name)
@@ -1704,8 +1707,11 @@ def _bulk_create_missing(input: BulkCreateInput) -> BulkCreateResult:
 
     created = []
     failed = []
+    op_count = 0
     for bg_name in missing:
         for view in ["SHOWBACK", "MY_VIEW"]:
+            if op_count > 0 and op_count % 3 == 0:
+                time.sleep(1)  # Throttle: 3 exports then pause to avoid BCM rate limits
             result = _create_cur_export(
                 CreateCurExportInput(
                     billing_group_name=bg_name,
@@ -1720,6 +1726,7 @@ def _bulk_create_missing(input: BulkCreateInput) -> BulkCreateResult:
                 created.append(result.export_name)
             else:
                 failed.append(f"{bg_name} ({view}): {result.message}")
+            op_count += 1
 
     msg = f"Created {len(created)} export(s)"
     if failed:

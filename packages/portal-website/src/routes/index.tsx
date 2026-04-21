@@ -75,6 +75,8 @@ function HomePage() {
   const [transfer, setTransfer] = useState<TransferSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [transferLoading, setTransferLoading] = useState(true);
+  const [showAllRows, setShowAllRows] = useState(false);
+  const PAGE_SIZE = 10;
 
   const apiBase =
     import.meta.env.MODE === 'serve-local' ? 'http://localhost:8000' : '';
@@ -399,7 +401,10 @@ function HomePage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {transfer!.transfers.map((item, i) => {
+                  {(showAllRows
+                    ? transfer!.transfers
+                    : transfer!.transfers.slice(0, PAGE_SIZE)
+                  ).map((item, i) => {
                     const m = parseFloat(item.margin);
                     const cost = parseFloat(item.myViewCost);
                     const pct =
@@ -475,6 +480,18 @@ function HomePage() {
                 Margin = Revenue (Showback) − Cost (My View) &nbsp;·&nbsp;
                 Margin % = Margin ÷ Cost × 100
               </div>
+              {transfer!.transfers.length > PAGE_SIZE && (
+                <div className="mt-2 text-center">
+                  <button
+                    className="text-sm text-blue-600 hover:underline cursor-pointer"
+                    onClick={() => setShowAllRows(!showAllRows)}
+                  >
+                    {showAllRows
+                      ? 'Show less'
+                      : `View all ${transfer!.transfers.length} billing groups`}
+                  </button>
+                </div>
+              )}
             </>
           )}
         </Container>

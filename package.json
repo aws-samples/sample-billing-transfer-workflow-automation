@@ -81,5 +81,14 @@
     "vite-tsconfig-paths": "5.1.4",
     "vitest": "4.0.18"
   },
-  "type": "module"
+  "type": "module",
+  "pnpm": {
+    "overrides": {
+      "koa": ">=3.2.0",
+      "tar": ">=7.5.13",
+      "minimatch": ">=10.2.5",
+      "lodash.trim": "npm:lodash@>=4.17.21",
+      "@tootallnate/once": ">=3.0.1"
+    }
+  }
 }

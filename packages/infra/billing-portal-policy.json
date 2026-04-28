@@ -132,10 +132,7 @@
     {
       "Sid": "BCMPricingCalculator",
       "Effect": "Allow",
-      "Action": [
-        "bcm-pricing-calculator:List*",
-        "bcm-pricing-calculator:Get*"
-      ],
+      "Action": ["bcm-pricing-calculator:List*", "bcm-pricing-calculator:Get*"],
       "Resource": "*"
     },
     {
@@ -152,9 +149,7 @@
     {
       "Sid": "FreeTier",
       "Effect": "Allow",
-      "Action": [
-        "freetier:GetFreeTierUsage"
-      ],
+      "Action": ["freetier:GetFreeTierUsage"],
       "Resource": "*"
     },
     {
@@ -170,10 +165,7 @@
     {
       "Sid": "Billing",
       "Effect": "Allow",
-      "Action": [
-        "billing:Get*",
-        "billing:List*"
-      ],
+      "Action": ["billing:Get*", "billing:List*"],
       "Resource": "*"
     },
     {
@@ -195,11 +187,7 @@
     {
       "Sid": "CurS3Delivery",
       "Effect": "Allow",
-      "Action": [
-        "s3:PutObject",
-        "s3:GetBucketPolicy",
-        "s3:GetBucketLocation"
-      ],
+      "Action": ["s3:PutObject", "s3:GetBucketPolicy", "s3:GetBucketLocation"],
       "Resource": [
         "arn:aws:s3:::billing-portal-cur-*",
         "arn:aws:s3:::billing-portal-cur-*/*"

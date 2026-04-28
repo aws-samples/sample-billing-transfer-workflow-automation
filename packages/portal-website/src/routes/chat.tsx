@@ -30,19 +30,23 @@ interface ChatMessage {
 const SUGGESTIONS = [
   {
     title: '💰 Costs & Spend',
-    description: 'What is my current month spend and how does it compare to last month?',
+    description:
+      'What is my current month spend and how does it compare to last month?',
   },
   {
     title: '📋 Billing Groups',
-    description: 'Show me all billing groups with their margins and pro forma costs',
+    description:
+      'Show me all billing groups with their margins and pro forma costs',
   },
   {
     title: '🔄 Transfer Billing',
-    description: 'Explain how showback pricing works and what gaps exist in pro forma data',
+    description:
+      'Explain how showback pricing works and what gaps exist in pro forma data',
   },
   {
     title: '📊 Pricing & Credits',
-    description: 'What pricing plans and custom line items are configured for my customers?',
+    description:
+      'What pricing plans and custom line items are configured for my customers?',
   },
 ];
 
@@ -311,8 +315,9 @@ function ChatPage() {
                   How can I help with your billing?
                 </Box>
                 <Box color="text-body-secondary" textAlign="center">
-                  I can query your real billing data — costs, billing groups, margins,
-                  pricing plans, credits, billing transfer details, and more.
+                  I can query your real billing data — costs, billing groups,
+                  margins, pricing plans, credits, billing transfer details, and
+                  more.
                 </Box>
               </SpaceBetween>
               <div style={{ width: '100%', maxWidth: '800px' }}>

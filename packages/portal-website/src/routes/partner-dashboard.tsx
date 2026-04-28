@@ -24,6 +24,8 @@ import {
   Input,
 } from '@cloudscape-design/components';
 import { createFileRoute } from '@tanstack/react-router';
+import { useBillingApiClient } from '../hooks/useBillingApiClient';
+import type { DashboardData } from '../generated/billing-api/types.gen';
 
 const Skeleton = ({
   width = 'w-32',
@@ -45,8 +47,6 @@ const KpiSkeleton = () => (
     <Skeleton width="w-36" height="h-4" />
   </SpaceBetween>
 );
-import { useBillingApiClient } from '../hooks/useBillingApiClient';
-import type { DashboardData } from '../generated/billing-api/types.gen';
 
 interface TransferInfo {
   billSourceAccount: string;

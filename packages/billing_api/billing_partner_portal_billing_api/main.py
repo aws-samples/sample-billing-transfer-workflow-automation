@@ -64,8 +64,6 @@ class DashboardData(BaseModel):
     account_count: int
 
 
-
-
 def _mcp_env():
     return {
         **os.environ,

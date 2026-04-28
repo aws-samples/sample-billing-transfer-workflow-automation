@@ -13,6 +13,9 @@ import {
   Link,
   KeyValuePairs,
 } from '@cloudscape-design/components';
+import { createFileRoute, useNavigate } from '@tanstack/react-router';
+import { useBillingApiClient } from '../hooks/useBillingApiClient';
+import type { DashboardData } from '../generated/billing-api/types.gen';
 
 const Skeleton = ({
   width = 'w-32',
@@ -34,9 +37,6 @@ const KpiSkeleton = () => (
     <Skeleton width="w-36" height="h-4" />
   </SpaceBetween>
 );
-import { createFileRoute, useNavigate } from '@tanstack/react-router';
-import { useBillingApiClient } from '../hooks/useBillingApiClient';
-import type { DashboardData } from '../generated/billing-api/types.gen';
 
 export const Route = createFileRoute('/')({
   component: HomePage,

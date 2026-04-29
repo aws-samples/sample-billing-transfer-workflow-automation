@@ -68,11 +68,16 @@ class DashboardData(BaseModel):
 
 
 def _mcp_env():
+    """Minimal env vars for the MCP subprocess — only what it needs."""
     return {
-        **os.environ,
         "FASTMCP_LOG_LEVEL": "ERROR",
         "AWS_PROFILE": os.environ.get("AWS_PROFILE", "default"),
         "AWS_REGION": os.environ.get("AWS_REGION", "us-east-1"),
+        "AWS_ACCESS_KEY_ID": os.environ.get("AWS_ACCESS_KEY_ID", ""),
+        "AWS_SECRET_ACCESS_KEY": os.environ.get("AWS_SECRET_ACCESS_KEY", ""),
+        "AWS_SESSION_TOKEN": os.environ.get("AWS_SESSION_TOKEN", ""),
+        "HOME": os.environ.get("HOME", ""),
+        "PATH": os.environ.get("PATH", ""),
     }
 
 
@@ -100,6 +105,9 @@ def _mcp_text(result) -> str:
 _mcp_client = None
 _mcp_lock = threading.Lock()
 
+MCP_SERVER_VERSION = os.environ.get("MCP_SERVER_VERSION", "0.1.5")
+MCP_TIMEOUT_SECONDS = int(os.environ.get("MCP_TIMEOUT_SECONDS", "30"))
+
 
 def _get_mcp_client():
     """Return a long-lived MCP client, creating it on first use."""
@@ -116,9 +124,10 @@ def _get_mcp_client():
             return stdio_client(
                 server=StdioServerParameters(
                     command="uvx",
-                    args=["awslabs.billing-cost-management-mcp-server@latest"],
+                    args=[f"awslabs.billing-cost-management-mcp-server@{MCP_SERVER_VERSION}"],
                     env=_mcp_env(),
-                )
+                ),
+                timeout=MCP_TIMEOUT_SECONDS,
             )
 
         client = MCPClient(transport)

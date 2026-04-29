@@ -55,6 +55,46 @@ The backend uses the [AWS Billing & Cost Management MCP Server](https://awslabs.
 | Infrastructure | AWS CDK (TypeScript), Nx 22 monorepo, pnpm |
 | AWS Services | Billing Conductor, Cost Explorer, BCM Data Exports, Athena, S3, Cognito |
 
+## Technology Stack & Dependencies
+
+This section documents every major tool and framework in the project, why it was chosen, and whether it runs in production or only at build/dev time.
+
+### Production Runtime
+
+| Technology | Purpose | Why This Choice |
+|---|---|---|
+| **React 19 + Vite 7** | Frontend framework and bundler | Fast HMR, ESM-native builds. Only React and its dependencies ship to CloudFront. |
+| **Cloudscape Design System** | UI component library | AWS's own design system — consistent with AWS Console UX, accessible (WCAG 2.1 AA), and purpose-built for data-heavy operational dashboards. |
+| **TanStack Router** | Client-side routing | Type-safe file-based routing with built-in search param validation. Replaces React Router with better TypeScript integration and code-splitting. |
+| **TanStack Query** | Server state management | Automatic caching, background refetching, and deduplication of API calls. Eliminates manual loading/error state management. |
+| **Tailwind CSS 4** | Utility-first CSS | Complements Cloudscape for layout and spacing. Zero runtime CSS — purged at build time. |
+| **Python 3.12 + FastAPI** | Backend API framework | Async-native, auto-generated OpenAPI docs, Pydantic validation. Runs on Lambda via Lambda Web Adapter. |
+| **Lambda Web Adapter (LWA)** | Lambda runtime adapter | Runs the FastAPI app on Lambda without code changes. Supports response streaming (`AWS_LWA_INVOKE_MODE=response_stream`) for the chat endpoint. Allows local development with `uvicorn` and production deployment on Lambda using the same code. |
+| **AppConfig (Runtime Config)** | Dynamic configuration delivery | CDK constructs register their outputs (API URLs, Cognito pool IDs) into AppConfig at deploy time. The backend reads config from AppConfig at startup; the frontend reads a `runtime-config.json` from S3. No hardcoded endpoints. |
+| **Strands Agents + Bedrock** | AI-powered billing assistant | Multi-agent orchestration with MCP tool use for natural language queries against live billing data. |
+| **AWS CDK (TypeScript)** | Infrastructure as Code | Type-safe infrastructure definitions, L2/L3 constructs for Cognito, API Gateway, Lambda, CloudFront, S3, Athena. |
+
+### Build / Dev Tooling (not shipped to production)
+
+| Technology | Purpose | Why This Choice |
+|---|---|---|
+| **pnpm** | Package manager | Strict dependency resolution, disk-efficient via content-addressable store, native workspace support for the monorepo. |
+| **@aws/nx-plugin** | Project scaffolding and build orchestration | Generates the monorepo structure, provides CDK deploy targets, Python packaging, and React build configurations. Brings in `nx`, `@nx/react`, `@nx/vite`, `@nxlv/python`, and related plugins. **Note:** This plugin's transitive dependencies account for all npm audit findings — see [Security Note](#security-note-transitive-dependencies) below. |
+| **Nx 22** | Monorepo task runner | Dependency-aware build graph, caching, and parallel execution across TypeScript and Python packages. Used via `@aws/nx-plugin`. |
+| **@nxlv/python** | Python support for Nx | Integrates Python packaging (uv/pip), linting (ruff), and testing (pytest) into the Nx build graph. Transitive dependency of `@aws/nx-plugin`. |
+| **Checkov** | IaC security scanner | Scans CDK-generated CloudFormation for security misconfigurations (open S3 buckets, missing encryption, overly permissive IAM). Run as part of security review, not in CI yet. |
+| **Vitest + Testing Library** | Frontend testing | Fast Vite-native test runner with React Testing Library for component tests. |
+| **pytest + coverage** | Python testing | Standard Python test framework with coverage reporting for billing_api and agents packages. |
+| **ESLint + Prettier + Ruff** | Linting and formatting | Consistent code style across TypeScript (ESLint/Prettier) and Python (Ruff). |
+
+### Security Note: Transitive Dependencies
+
+All npm audit vulnerabilities in this project trace to transitive dependencies of `@aws/nx-plugin` and `@swc/cli` — build-time tooling that is **never bundled into production artifacts**. The production frontend ships only React, Cloudscape, and TanStack libraries (built by Vite). The production backend is Python (FastAPI + boto3) running on Lambda.
+
+Where patched versions exist, we force them via `pnpm.overrides` in `package.json`.
+
+---
+
 ## Features
 
 ### Dashboard (`/`)

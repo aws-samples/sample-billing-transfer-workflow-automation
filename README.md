@@ -248,6 +248,45 @@ pnpm nx run @billing-partner-portal/portal-website:serve-local --skip-nx-cache
 
 This starts both the backend (port 8000) and frontend (port 4200) together.
 
+## Deploying to AWS
+
+### 1. Bootstrap CDK (one-time per account/region)
+
+```bash
+pnpm nx run @billing-partner-portal/infra:bootstrap
+```
+
+This creates the CDK toolkit stack (S3 bucket, IAM roles) in your account. Required once per account/region combination.
+
+### 2. Synthesize the CloudFormation template
+
+```bash
+pnpm nx run @billing-partner-portal/infra:synth --configuration=skip-lint
+```
+
+This generates the CloudFormation template in `dist/packages/infra/cdk.out/`. Review the output to verify resources before deploying.
+
+### 3. Deploy
+
+```bash
+pnpm nx run @billing-partner-portal/infra:deploy
+```
+
+This deploys the full stack: Lambda (FastAPI backend via Lambda Web Adapter), API Gateway, CloudFront, S3, Cognito, AppConfig, WAF, KMS, and Bedrock Guardrail.
+
+After deployment, CDK outputs the CloudFront URL and API endpoint. Update your `.env` with:
+- `BEDROCK_GUARDRAIL_ID` — from the CDK output
+
+### 4. Verify
+
+```bash
+# Check the CloudFront URL from CDK output
+curl https://<cloudfront-domain>/api/echo?message=hello
+
+# Verify the guardrail was created
+aws bedrock list-guardrails --region us-east-1
+```
+
 ## Known Limitations & Roadmap
 
 - **IAM policy not yet in CDK** — The Lambda runtime permissions (`billing-portal-policy.json`) must be attached manually. A future update will wire these into the CDK stack so `cdk deploy` handles IAM end-to-end with no manual steps.
@@ -256,7 +295,6 @@ This starts both the backend (port 8000) and frontend (port 4200) together.
 
 ## Documentation
 
-- [Project Status & Backlog](docs/PROJECT_STATUS.md)
-- [Demo Script](docs/DEMO_SCRIPT.md)
 - [CUR Export Manager Technical Docs](docs/CUR_EXPORT_MANAGER.md)
+- [Setup Guide](SETUP.md)
 - [AWS Billing Transfer Documentation](https://docs.aws.amazon.com/awsaccountbilling/latest/aboutv2/orgs_transfer_billing.html)

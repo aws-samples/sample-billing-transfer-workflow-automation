@@ -1,3 +1,4 @@
+import os
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -63,8 +64,13 @@ class JsonStreamingResponse(StreamingResponse):
 
 app = FastAPI(title="AgentsAgent", responses={500: {"model": InternalServerErrorDetails}})
 
-# Add cors middleware
-app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+# Add cors middleware — origins from env var; defaults to localhost for local dev
+_allowed_origins = [
+    o.strip()
+    for o in os.environ.get("ALLOWED_ORIGINS", "http://localhost:4200,http://localhost:3000").split(",")
+    if o.strip()
+]
+app.add_middleware(CORSMiddleware, allow_origins=_allowed_origins, allow_methods=["*"], allow_headers=["*"])
 
 # Add exception middleware(s)
 app.add_middleware(ExceptionMiddleware, handlers=app.exception_handlers)

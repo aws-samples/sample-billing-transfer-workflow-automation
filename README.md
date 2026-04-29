@@ -248,6 +248,12 @@ pnpm nx run @billing-partner-portal/portal-website:serve-local --skip-nx-cache
 
 This starts both the backend (port 8000) and frontend (port 4200) together.
 
+## Known Limitations & Roadmap
+
+- **IAM policy not yet in CDK** — The Lambda runtime permissions (`billing-portal-policy.json`) must be attached manually. A future update will wire these into the CDK stack so `cdk deploy` handles IAM end-to-end with no manual steps.
+- **Wildcard CORS in agents** — The Bedrock AgentCore FastAPI app uses `allow_origins=["*"]`. Should be scoped to the CloudFront domain before production.
+- **Local-only deployment** — Currently runs from a developer laptop. Target state is a full `cdk deploy` that provisions everything (Lambda, API Gateway, CloudFront, Cognito, IAM) in one command.
+
 ## Documentation
 
 - [Project Status & Backlog](docs/PROJECT_STATUS.md)

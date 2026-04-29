@@ -49,8 +49,6 @@ SECURITY.pdf
 SECURITY_SCAN_REPORT*
 IAM_ACCESS_ANALYZER_REPORT*
 docs/PROJECT_STATUS.md
-SETUP.md
-docs/PROJECT_STATUS.md
 docs/DEMO_SCRIPT.md
-docs/BLOG_POST.md
-packages/billing_api/SECURITY.md
+docs/BLOG_POST*
+docs/*.docx

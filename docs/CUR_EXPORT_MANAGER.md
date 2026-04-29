@@ -165,7 +165,7 @@ Enables distributors to download per-customer billing reports as CSV, filtered f
    ```sql
    SELECT * FROM cur_data
    WHERE BILLING_PERIOD = '2026-01'
-   AND line_item_usage_account_id = '979644188317'
+   AND line_item_usage_account_id = '<CUSTOMER_ACCOUNT_ID>'
    ```
    Athena writes the result as CSV to an S3 results bucket. The backend streams this CSV to the browser as a file download. The application server never loads the parquet data.
 

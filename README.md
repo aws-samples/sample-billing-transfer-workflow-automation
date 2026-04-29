@@ -153,6 +153,33 @@ packages/
 - **AWS CLI** configured with credentials for a bill-receiver account
 - **AWS services access**: Billing Conductor, Cost Explorer, BCM Data Exports, Athena, S3
 
+### IAM Permissions
+
+**Admin access is not required.** The project uses least-privilege IAM policies.
+
+**For deployment (one-time CDK bootstrap + deploy):**
+
+The deploying user/role needs permissions to create CloudFormation stacks and the following resources: Lambda, API Gateway, CloudFront, S3, Cognito, AppConfig, WAF, KMS, SQS, and IAM roles. If your organization uses CDK, run `cdk bootstrap` once in the target account/region. The CDK bootstrap roles handle subsequent deployments.
+
+**For runtime (Lambda execution role):**
+
+The Lambda function's IAM policy is defined in [`packages/infra/billing-portal-policy.json`](packages/infra/billing-portal-policy.json). It grants only the permissions the application needs:
+
+| Service | Access Level | Purpose |
+|---|---|---|
+| Cost Explorer | Read | Dashboard KPIs, cost trends, anomalies, forecasts |
+| Billing Conductor | Read + Write (CLIs only) | Billing groups, pricing plans, create/update custom line items |
+| BCM Data Exports | Read + Write | List, create, and manage CUR exports |
+| Athena + Glue | Read + Execute | Query CUR Parquet data for per-customer reports |
+| S3 | Read + Write (scoped buckets) | CUR delivery and Athena query results |
+| Bedrock | Invoke | AI billing assistant (Claude / Nova Pro) |
+| Organizations | Read | List accounts, describe organization |
+| Budgets | Read | Budget utilization alerts |
+| Pricing | Read | Service pricing lookups |
+| Compute Optimizer | Read | Rightsizing recommendations |
+
+The policy uses scoped S3 resources (`billing-portal-cur-*`, `billing-portal-athena-results-*`) rather than `*` for write operations.
+
 ### 1. Clone and install
 
 ```bash

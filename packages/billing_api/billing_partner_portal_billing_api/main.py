@@ -105,7 +105,7 @@ def _mcp_text(result) -> str:
 _mcp_client = None
 _mcp_lock = threading.Lock()
 
-MCP_SERVER_VERSION = os.environ.get("MCP_SERVER_VERSION", "0.1.5")
+MCP_SERVER_VERSION = os.environ.get("MCP_SERVER_VERSION", "")
 MCP_TIMEOUT_SECONDS = int(os.environ.get("MCP_TIMEOUT_SECONDS", "30"))
 
 
@@ -121,13 +121,15 @@ def _get_mcp_client():
         from strands.tools.mcp.mcp_client import MCPClient
 
         def transport():
+            args = ["awslabs.billing-cost-management-mcp-server"]
+            if MCP_SERVER_VERSION:
+                args = [f"awslabs.billing-cost-management-mcp-server@{MCP_SERVER_VERSION}"]
             return stdio_client(
                 server=StdioServerParameters(
                     command="uvx",
-                    args=[f"awslabs.billing-cost-management-mcp-server@{MCP_SERVER_VERSION}"],
+                    args=args,
                     env=_mcp_env(),
                 ),
-                timeout=MCP_TIMEOUT_SECONDS,
             )
 
         client = MCPClient(transport)

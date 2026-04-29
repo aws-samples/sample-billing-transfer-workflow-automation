@@ -106,13 +106,27 @@ app.add_middleware(ExceptionMiddleware, handlers=app.exception_handlers)
 
 
 @app.exception_handler(Exception)
-async def unhandled_exception_handler(request, err):
+async def unhandled_exception_handler(request: Request, err):
     logger.exception("Unhandled exception")
 
     metrics.add_metric(name="Failure", unit=MetricUnit.Count, value=1)
 
+    origin = request.headers.get("origin", "")
+    allowed_origins = os.environ.get("ALLOWED_ORIGINS", "").split(",") if os.environ.get("ALLOWED_ORIGINS") else []
+    is_localhost = origin and urlparse(origin).hostname in ["localhost", "127.0.0.1"]
+    is_allowed_origin = origin and origin in allowed_origins
+    cors_origin = "*"
+    if allowed_origins and not is_localhost:
+        cors_origin = origin if is_allowed_origin else allowed_origins[0]
+
     return JSONResponse(
-        status_code=500, content=InternalServerErrorDetails(detail="Internal Server Error").model_dump()
+        status_code=500,
+        content=InternalServerErrorDetails(detail="Internal Server Error").model_dump(),
+        headers={
+            "Access-Control-Allow-Origin": cors_origin,
+            "Access-Control-Allow-Methods": "*",
+            "Access-Control-Allow-Headers": "*",
+        },
     )
 
 

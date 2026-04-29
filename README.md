@@ -45,6 +45,8 @@ When an AWS Partner uses [Billing Transfer](https://docs.aws.amazon.com/awsaccou
 
 The backend uses the [AWS Billing & Cost Management MCP Server](https://awslabs.github.io/mcp/) for read operations (cost data, billing groups, pricing plans) and direct boto3 calls for write operations (creating CUR exports, Custom Line Items) and services not yet in MCP (Athena, BCM Data Exports).
 
+**Lambda networking:** The Lambda functions are intentionally **not deployed in a VPC**. They communicate exclusively with public AWS service endpoints (Billing Conductor, Cost Explorer, Athena, Bedrock, S3) over HTTPS using IAM authentication. VPC placement would add cold start latency and NAT Gateway costs with no security benefit, since there are no private resources (databases, caches, internal services) to access.
+
 ### Tech Stack
 
 | Layer | Technology |

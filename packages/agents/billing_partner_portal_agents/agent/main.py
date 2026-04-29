@@ -1,14 +1,16 @@
 import uvicorn
 from bedrock_agentcore.runtime.models import PingStatus
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from .agent import get_agent
 from .init import JsonStreamingResponse, app
 
+MAX_PROMPT_LENGTH = 10_000
+
 
 class InvokeInput(BaseModel):
-    prompt: str
-    session_id: str
+    prompt: str = Field(..., min_length=1, max_length=MAX_PROMPT_LENGTH)
+    session_id: str = Field(..., min_length=1, max_length=128, pattern=r"^[a-zA-Z0-9_-]+$")
 
 
 class StreamChunk(BaseModel):

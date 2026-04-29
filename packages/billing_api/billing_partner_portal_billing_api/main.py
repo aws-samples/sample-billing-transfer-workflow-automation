@@ -12,7 +12,7 @@ from datetime import datetime, timedelta
 import boto3
 import uvicorn
 from dotenv import load_dotenv
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from .init import JsonStreamingResponse, app, tracer
 
@@ -25,9 +25,12 @@ class EchoOutput(BaseModel):
     message: str
 
 
+MAX_PROMPT_LENGTH = 10_000
+
+
 class ChatInput(BaseModel):
-    message: str
-    session_id: str | None = None
+    message: str = Field(..., min_length=1, max_length=MAX_PROMPT_LENGTH)
+    session_id: str | None = Field(default=None, max_length=128, pattern=r"^[a-zA-Z0-9_-]+$")
 
 
 class StreamChunk(BaseModel):

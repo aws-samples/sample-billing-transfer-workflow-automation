@@ -168,9 +168,19 @@ uv sync
 
 ### 2. Configure AWS credentials
 
+You need credentials for a **bill-receiver account** — the AWS account that receives transferred billing from customer accounts via [Billing Transfer](https://docs.aws.amazon.com/awsaccountbilling/latest/aboutv2/orgs_transfer_billing.html). This account must have:
+
+- **Billing Conductor** — billing groups, pricing plans, custom line items
+- **Cost Explorer** — cost and usage data
+- **BCM Data Exports** — CUR export management
+- **Athena + S3** — querying CUR Parquet data for per-customer reports
+- **Cognito** — user authentication (created by CDK)
+
 ```bash
-# Use an existing AWS profile with access to a bill-receiver account
-export AWS_PROFILE=your-billing-profile
+# Configure your AWS CLI profile for the bill-receiver account
+aws configure --profile my-billing-profile
+
+export AWS_PROFILE=my-billing-profile
 export AWS_REGION=us-east-1
 ```
 
@@ -178,7 +188,11 @@ Copy and edit the environment file:
 
 ```bash
 cp .env.example .env
-# Edit .env with your AWS_PROFILE, AWS_REGION, and Athena settings
+# Fill in:
+#   AWS_PROFILE       — your CLI profile name from above
+#   AWS_ACCOUNT_ID    — your 12-digit bill-receiver account ID
+#   ATHENA_RESULTS_BUCKET — S3 bucket for Athena query results
+#   ATHENA_DATABASE / ATHENA_TABLE — update if your CUR Glue table differs
 ```
 
 ### 3. Start the backend

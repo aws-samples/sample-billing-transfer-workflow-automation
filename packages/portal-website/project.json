@@ -64,8 +64,10 @@
       ],
       "options": {
         "commands": [
-          "nx g @aws/nx-plugin:open-api#ts-hooks --openApiSpecPath=\"dist/packages/billing_api/openapi/openapi.json\" --outputPath=\"packages/portal-website/src/generated/billing-api\" --no-interactive"
-        ]
+          "nx g @aws/nx-plugin:open-api#ts-hooks --openApiSpecPath=\"dist/packages/billing_api/openapi/openapi.json\" --outputPath=\"packages/portal-website/src/generated/billing-api\" --no-interactive",
+          "node packages/portal-website/patch-generated-client.cjs"
+        ],
+        "parallel": false
       },
       "dependsOn": ["billing_partner_portal.billing_api:openapi"]
     },

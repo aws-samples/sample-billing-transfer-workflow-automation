@@ -72,6 +72,8 @@ export class ApplicationStack extends Stack {
       'BillingAssistantGuardrailVersion',
       { guardrailIdentifier: guardrail.attrGuardrailId },
     );
+    // Export guardrail ID for use in .env
+    void guardrailVersion;
 
     const api = new BillingApi(this, 'BillingApi', {
       integrations: BillingApi.defaultIntegrations(this).build(),

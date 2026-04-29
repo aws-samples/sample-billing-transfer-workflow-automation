@@ -37,7 +37,7 @@
       "options": {
         "commands": [
           "uv export --frozen --no-dev --no-editable --project {projectRoot} --package billing_partner_portal.billing_api -o dist/{projectRoot}/bundle-x86/requirements.txt",
-          "uv pip install -n --no-deps --no-installer-metadata --no-compile-bytecode --python-platform x86_64-manylinux2014 --target dist/{projectRoot}/bundle-x86 -r dist/{projectRoot}/bundle-x86/requirements.txt",
+          "uv pip install -n --no-deps --no-installer-metadata --no-compile-bytecode --python-platform x86_64-manylinux_2_28 --python-version 3.12 --target dist/{projectRoot}/bundle-x86 -r dist/{projectRoot}/bundle-x86/requirements.txt",
           "ncp {projectRoot}/run.sh dist/{projectRoot}/bundle-x86/run.sh"
         ],
         "parallel": false

@@ -17,13 +17,19 @@ logger = logging.getLogger(__name__)
 AWS_REGION = os.environ.get("AWS_REGION", "us-east-1")
 AWS_PROFILE = os.environ.get("AWS_PROFILE", "default")
 BEDROCK_MODEL_ID = os.environ.get("BEDROCK_MODEL_ID", "amazon.nova-pro-v1:0")
+BEDROCK_GUARDRAIL_ID = os.environ.get("BEDROCK_GUARDRAIL_ID", "")
+BEDROCK_GUARDRAIL_VERSION = os.environ.get("BEDROCK_GUARDRAIL_VERSION", "DRAFT")
 
 
 def _get_model():
     from strands.models.bedrock import BedrockModel
 
     streaming = "nova" not in BEDROCK_MODEL_ID.lower()
-    return BedrockModel(model_id=BEDROCK_MODEL_ID, streaming=streaming)
+    kwargs = {"model_id": BEDROCK_MODEL_ID, "streaming": streaming}
+    if BEDROCK_GUARDRAIL_ID:
+        kwargs["guardrail_id"] = BEDROCK_GUARDRAIL_ID
+        kwargs["guardrail_version"] = BEDROCK_GUARDRAIL_VERSION
+    return BedrockModel(**kwargs)
 
 
 def _boto(service):

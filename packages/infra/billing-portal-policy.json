@@ -203,7 +203,9 @@
         "bedrock:ConverseStream",
         "bedrock:GetFoundationModel",
         "bedrock:ListFoundationModels",
-        "bedrock:GetFoundationModelAvailability"
+        "bedrock:GetFoundationModelAvailability",
+        "bedrock:ApplyGuardrail",
+        "bedrock:GetGuardrail"
       ],
       "Resource": [
         "arn:aws:bedrock:*:*:inference-profile/*",

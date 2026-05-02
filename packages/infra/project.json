@@ -48,14 +48,14 @@
       "dependsOn": ["^build", "compile"],
       "options": {
         "cwd": "{projectRoot}",
-        "command": "cdk deploy --require-approval=never"
+        "command": "cdk deploy --all --require-approval=never"
       }
     },
     "deploy-ci": {
       "executor": "nx:run-commands",
       "options": {
         "cwd": "{projectRoot}",
-        "command": "cdk deploy --require-approval=never --app ../../dist/{projectRoot}/cdk.out"
+        "command": "cdk deploy --all --require-approval=never --app ../../dist/{projectRoot}/cdk.out"
       }
     },
     "destroy": {
@@ -63,14 +63,14 @@
       "dependsOn": ["^build", "compile"],
       "options": {
         "cwd": "{projectRoot}",
-        "command": "cdk destroy --require-approval=never"
+        "command": "cdk destroy --all --require-approval=never"
       }
     },
     "destroy-ci": {
       "executor": "nx:run-commands",
       "options": {
         "cwd": "{projectRoot}",
-        "command": "cdk destroy --require-approval=never --app ../../dist/{projectRoot}/cdk.out"
+        "command": "cdk destroy --all --require-approval=never --app ../../dist/{projectRoot}/cdk.out"
       }
     },
     "lint": {

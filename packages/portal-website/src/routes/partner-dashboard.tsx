@@ -258,7 +258,9 @@ function PartnerDashboard() {
           });
         }
       })
-      .catch(() => {})
+      .catch(() => {
+        /* ignore */
+      })
       .finally(() => {
         if (!cancelled) setConductorLoading(false);
       });
@@ -295,7 +297,9 @@ function PartnerDashboard() {
           });
         }
       })
-      .catch(() => {});
+      .catch(() => {
+        /* ignore */
+      });
 
     // Fetch credit tracker data
     fetch(`${apiBase}/credit-tracker${creditDemo ? '?demo=true' : ''}`)
@@ -319,7 +323,9 @@ function PartnerDashboard() {
           });
         }
       })
-      .catch(() => {});
+      .catch(() => {
+        /* ignore */
+      });
 
     return () => {
       cancelled = true;

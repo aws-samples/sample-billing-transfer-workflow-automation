@@ -1,10 +1,14 @@
-import { CfnOutput, CfnResource, Duration, RemovalPolicy, Stack, StackProps } from 'aws-cdk-lib';
+import {
+  CfnOutput,
+  CfnResource,
+  Duration,
+  RemovalPolicy,
+  Stack,
+  StackProps,
+} from 'aws-cdk-lib';
 import { Construct } from 'constructs';
 import { Function as LambdaFunction } from 'aws-cdk-lib/aws-lambda';
-import {
-  CfnGuardrail,
-  CfnGuardrailVersion,
-} from 'aws-cdk-lib/aws-bedrock';
+import { CfnGuardrail, CfnGuardrailVersion } from 'aws-cdk-lib/aws-bedrock';
 import * as s3 from 'aws-cdk-lib/aws-s3';
 import * as glue from 'aws-cdk-lib/aws-glue';
 import * as iam from 'aws-cdk-lib/aws-iam';
@@ -51,7 +55,9 @@ export class ApplicationStack extends Stack {
     const crawlerRole = new iam.Role(this, 'CurCrawlerRole', {
       assumedBy: new iam.ServicePrincipal('glue.amazonaws.com'),
       managedPolicies: [
-        iam.ManagedPolicy.fromAwsManagedPolicyName('service-role/AWSGlueServiceRole'),
+        iam.ManagedPolicy.fromAwsManagedPolicyName(
+          'service-role/AWSGlueServiceRole',
+        ),
       ],
     });
     curBucket.grantRead(crawlerRole);
@@ -70,7 +76,9 @@ export class ApplicationStack extends Stack {
     });
     crawler.addDependency(glueDatabase);
 
-    new CfnOutput(this, 'AthenaResultsBucketName', { value: athenaResultsBucket.bucketName });
+    new CfnOutput(this, 'AthenaResultsBucketName', {
+      value: athenaResultsBucket.bucketName,
+    });
     new CfnOutput(this, 'CurDataBucketName', { value: curBucket.bucketName });
     new CfnOutput(this, 'GlueDatabaseName', { value: 'billing_portal_cur' });
     new CfnOutput(this, 'GlueCrawlerName', { value: crawler.ref });

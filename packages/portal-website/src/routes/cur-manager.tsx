@@ -126,7 +126,9 @@ function CurManagerPage() {
   ]);
 
   const [selectedBg, setSelectedBg] = useState<any>(null);
-  const [newBucket, setNewBucket] = useState('billing-portal-cur-data-784103257330-us-east-1');
+  const [newBucket, setNewBucket] = useState(
+    'billing-portal-cur-data-784103257330-us-east-1',
+  );
   const [newFormat, setNewFormat] = useState({
     label: 'Parquet (recommended)',
     value: 'PARQUET',
@@ -225,7 +227,9 @@ function CurManagerPage() {
         });
         const r = await resp.json();
         if (r.success) ok++;
-      } catch {}
+      } catch {
+        /* ignore individual delete failures */
+      }
     }
     setSelectedExports([]);
     setDeleting(false);
@@ -262,7 +266,11 @@ function CurManagerPage() {
       });
       const result = await resp.json();
       flash(
-        result.status === 'STARTED' ? 'success' : result.status === 'ALREADY_RUNNING' ? 'info' : 'error',
+        result.status === 'STARTED'
+          ? 'success'
+          : result.status === 'ALREADY_RUNNING'
+            ? 'info'
+            : 'error',
         result.message,
       );
     } catch (e: any) {

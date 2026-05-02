@@ -88,7 +88,9 @@ function HomePage() {
       .then((d) => {
         if (!cancelled) setData(d);
       })
-      .catch(() => {})
+      .catch(() => {
+        /* ignore */
+      })
       .finally(() => {
         if (!cancelled) setLoading(false);
       });
@@ -112,7 +114,9 @@ function HomePage() {
           });
         }
       })
-      .catch(() => {})
+      .catch(() => {
+        /* ignore */
+      })
       .finally(() => {
         if (!cancelled) setTransferLoading(false);
       });

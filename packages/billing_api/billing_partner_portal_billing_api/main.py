@@ -12,6 +12,7 @@ from datetime import datetime, timedelta
 import boto3
 import uvicorn
 from dotenv import load_dotenv
+from fastapi.responses import StreamingResponse as RawStreamingResponse
 from pydantic import BaseModel, Field
 
 from .init import JsonStreamingResponse, app, tracer
@@ -891,7 +892,6 @@ def _fetch_gap_analysis() -> GapAnalysisData:
             logger.warning(f"gap_analysis credit detection error: {e}")
 
     # Analyze each billing group
-    bg_name_map = {bg.arn: bg.name for bg in billing_groups}
     total_uncovered = 0.0
     bg_gaps = []
 
@@ -1776,15 +1776,15 @@ async def run_crawler() -> CrawlerStatus:
         glue_client.start_crawler(Name=GLUE_CRAWLER_NAME)
         return CrawlerStatus(status="STARTED", message="Crawler started. Table will be available in a few minutes.")
     except glue_client.exceptions.EntityNotFoundException:
-        return CrawlerStatus(status="NOT_FOUND", message=f"Crawler '{GLUE_CRAWLER_NAME}' not found. Deploy infrastructure first.")
+        return CrawlerStatus(
+            status="NOT_FOUND", message=f"Crawler '{GLUE_CRAWLER_NAME}' not found. Deploy infrastructure first."
+        )
     except glue_client.exceptions.CrawlerRunningException:
         return CrawlerStatus(status="ALREADY_RUNNING", message="Crawler is already running.")
 
 
 # ── Customer Reports ────────────────────────────────────────────────────────
 
-
-from fastapi.responses import StreamingResponse as RawStreamingResponse
 
 ATHENA_DATABASE = os.environ.get("ATHENA_DATABASE", "billing_portal_cur")
 ATHENA_TABLE = os.environ.get("ATHENA_TABLE", "cur_data")
@@ -1845,11 +1845,11 @@ def _athena_results(query_id: str) -> list[dict]:
             headers = [d.get("VarCharValue", "") for d in result_rows[0]["Data"]]
             for row in result_rows[1:]:
                 vals = [d.get("VarCharValue", "") for d in row["Data"]]
-                rows.append(dict(zip(headers, vals)))
+                rows.append(dict(zip(headers, vals, strict=False)))
         else:
             for row in result_rows:
                 vals = [d.get("VarCharValue", "") for d in row["Data"]]
-                rows.append(dict(zip(headers, vals)))
+                rows.append(dict(zip(headers, vals, strict=False)))
         token = resp.get("NextToken")
         if not token:
             break

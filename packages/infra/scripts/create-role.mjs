@@ -37,7 +37,9 @@ const run = (cmd) => {
   }
 };
 
-console.log(`Creating ${roleName} in account ${accountId} using profile ${profile}...`);
+console.log(
+  `Creating ${roleName} in account ${accountId} using profile ${profile}...`,
+);
 
 run(
   `aws iam create-role --profile ${profile} --role-name ${roleName} --assume-role-policy-document ${JSON.stringify(trustPolicy)} --description "Least-privilege role for Billing Partner Portal" --tags Key=Project,Value=BillingPartnerPortal`,

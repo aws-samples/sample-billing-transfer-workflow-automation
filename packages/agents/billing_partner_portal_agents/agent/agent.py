@@ -52,7 +52,10 @@ def list_billing_groups() -> str:
 
 @tool
 def get_billing_group_cost_reports(billing_period: str = "") -> str:
-    """Get cost reports with AWS cost, pro forma cost, and margin for all billing groups. billing_period: YYYY-MM or empty for latest."""
+    """Get cost reports with AWS cost, pro forma cost, and margin for all billing groups.
+
+    billing_period: YYYY-MM or empty for latest.
+    """
     kwargs = {"BillingPeriod": billing_period} if billing_period else {}
     return _clean(_boto("billingconductor").list_billing_group_cost_reports(**kwargs))
 

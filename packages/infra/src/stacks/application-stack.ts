@@ -12,6 +12,7 @@ import { CfnGuardrail, CfnGuardrailVersion } from 'aws-cdk-lib/aws-bedrock';
 import * as s3 from 'aws-cdk-lib/aws-s3';
 import * as glue from 'aws-cdk-lib/aws-glue';
 import * as iam from 'aws-cdk-lib/aws-iam';
+import * as kms from 'aws-cdk-lib/aws-kms';
 import {
   BillingApi,
   PortalWebsite,
@@ -66,6 +67,11 @@ export class ApplicationStack extends Stack {
     });
     curBucket.grantRead(crawlerRole);
 
+    const glueKey = new kms.Key(this, 'GlueEncryptionKey', {
+      enableKeyRotation: true,
+      description: 'KMS key for Glue crawler encryption',
+    });
+
     const glueSecurityConfig = new glue.CfnSecurityConfiguration(
       this,
       'CurCrawlerSecurityConfig',
@@ -73,6 +79,14 @@ export class ApplicationStack extends Stack {
         name: 'billing-portal-crawler-security-config',
         encryptionConfiguration: {
           s3Encryptions: [{ s3EncryptionMode: 'SSE-S3' }],
+          cloudWatchEncryption: {
+            cloudWatchEncryptionMode: 'SSE-KMS',
+            kmsKeyArn: glueKey.keyArn,
+          },
+          jobBookmarksEncryption: {
+            jobBookmarksEncryptionMode: 'CSE-KMS',
+            kmsKeyArn: glueKey.keyArn,
+          },
         },
       },
     );

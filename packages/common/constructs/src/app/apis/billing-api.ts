@@ -92,9 +92,9 @@ export class BillingApi<
             ),
           ),
         ),
-        timeout: Duration.seconds(30),
+        timeout: Duration.seconds(120),
+        memorySize: 512,
         tracing: Tracing.ACTIVE,
-        snapStart: SnapStartConf.ON_PUBLISHED_VERSIONS,
         environment: {
           AWS_CONNECTION_REUSE_ENABLED: '1',
           RUNTIME_CONFIG_APP_ID: rc.appConfigApplicationId,
@@ -136,6 +136,7 @@ export class BillingApi<
           handler,
           integration: new LambdaIntegration(handler.currentVersion, {
             responseTransferMode: ResponseTransferMode.STREAM,
+            timeout: Duration.seconds(60),
           }),
         };
       },

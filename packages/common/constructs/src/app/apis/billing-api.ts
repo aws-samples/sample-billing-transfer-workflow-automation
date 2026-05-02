@@ -8,7 +8,6 @@ import {
   FunctionProps,
   Tracing,
   LayerVersion,
-  SnapStartConf,
 } from 'aws-cdk-lib/aws-lambda';
 import { RuntimeConfig } from '../../core/runtime-config.js';
 import {

@@ -31,17 +31,21 @@ export class ApplicationStack extends Stack {
       bucketName: `billing-portal-athena-results-${this.account}-${this.region}`,
       removalPolicy: RemovalPolicy.RETAIN,
       enforceSSL: true,
+      versioned: true,
       encryption: s3.BucketEncryption.S3_MANAGED,
       blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
       lifecycleRules: [{ expiration: Duration.days(30) }],
+      serverAccessLogsPrefix: 'access-logs/',
     });
 
     const curBucket = new s3.Bucket(this, 'CurDataBucket', {
       bucketName: `billing-portal-cur-data-${this.account}-${this.region}`,
       removalPolicy: RemovalPolicy.RETAIN,
       enforceSSL: true,
+      versioned: true,
       encryption: s3.BucketEncryption.S3_MANAGED,
       blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
+      serverAccessLogsPrefix: 'access-logs/',
     });
 
     const glueDatabase = new glue.CfnDatabase(this, 'CurDatabase', {
@@ -62,10 +66,22 @@ export class ApplicationStack extends Stack {
     });
     curBucket.grantRead(crawlerRole);
 
+    const glueSecurityConfig = new glue.CfnSecurityConfiguration(
+      this,
+      'CurCrawlerSecurityConfig',
+      {
+        name: 'billing-portal-crawler-security-config',
+        encryptionConfiguration: {
+          s3Encryptions: [{ s3EncryptionMode: 'SSE-S3' }],
+        },
+      },
+    );
+
     const crawler = new glue.CfnCrawler(this, 'CurCrawler', {
       name: 'billing-portal-cur-crawler',
       role: crawlerRole.roleArn,
       databaseName: 'billing_portal_cur',
+      crawlerSecurityConfiguration: glueSecurityConfig.ref,
       targets: {
         s3Targets: [{ path: `s3://${curBucket.bucketName}/` }],
       },

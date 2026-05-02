@@ -122,6 +122,16 @@ def _get_mcp_client():
         from strands.tools.mcp.mcp_client import MCPClient
 
         def transport():
+            # In Lambda, the MCP server is pip-installed in the bundle;
+            # locally, uvx is used to spawn it.
+            if os.environ.get("AWS_LAMBDA_FUNCTION_NAME"):
+                return stdio_client(
+                    server=StdioServerParameters(
+                        command="python",
+                        args=["-m", "awslabs.billing_cost_management_mcp_server"],
+                        env=_mcp_env(),
+                    ),
+                )
             args = ["awslabs.billing-cost-management-mcp-server"]
             if MCP_SERVER_VERSION:
                 args = [f"awslabs.billing-cost-management-mcp-server@{MCP_SERVER_VERSION}"]

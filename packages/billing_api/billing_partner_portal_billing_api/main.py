@@ -128,7 +128,7 @@ def _get_mcp_client():
                 return stdio_client(
                     server=StdioServerParameters(
                         command="python",
-                        args=["-m", "awslabs.billing_cost_management_mcp_server"],
+                        args=["-c", "from awslabs.billing_cost_management_mcp_server.server import main; main()"],
                         env=_mcp_env(),
                     ),
                 )

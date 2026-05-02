@@ -38,6 +38,7 @@
         "commands": [
           "uv export --frozen --no-dev --no-editable --project {projectRoot} --package billing_partner_portal.billing_api -o dist/{projectRoot}/bundle-x86/requirements.txt",
           "uv pip install -n --no-deps --no-installer-metadata --no-compile-bytecode --python-platform x86_64-manylinux_2_28 --python-version 3.12 --target dist/{projectRoot}/bundle-x86 -r dist/{projectRoot}/bundle-x86/requirements.txt",
+          "node -e \"const fs=require('fs'),p=require('path'),d='dist/packages/billing_api/bundle-x86';['pyarrow','pandas','sympy','numpy','numpy.libs','pillow.libs','PIL','grpc','google','mpmath'].forEach(x=>{const t=p.join(d,x);try{fs.rmSync(t,{recursive:true,force:true})}catch{}})\"",
           "ncp {projectRoot}/run.sh dist/{projectRoot}/bundle-x86/run.sh"
         ],
         "parallel": false

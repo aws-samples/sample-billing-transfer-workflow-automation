@@ -46,8 +46,6 @@ dependencies = [
   "billing_partner_portal.agents",
   "python-dotenv==1.2.2",
   "boto3>=1.42.0",
-  "pyarrow>=18.0.0",
-  "pandas>=2.0.0"
 ]
 
 [build-system]

@@ -1,10 +1,13 @@
-import { CfnResource, Stack, StackProps } from 'aws-cdk-lib';
+import { CfnOutput, CfnResource, Duration, RemovalPolicy, Stack, StackProps } from 'aws-cdk-lib';
 import { Construct } from 'constructs';
 import { Function as LambdaFunction } from 'aws-cdk-lib/aws-lambda';
 import {
   CfnGuardrail,
   CfnGuardrailVersion,
 } from 'aws-cdk-lib/aws-bedrock';
+import * as s3 from 'aws-cdk-lib/aws-s3';
+import * as glue from 'aws-cdk-lib/aws-glue';
+import * as iam from 'aws-cdk-lib/aws-iam';
 import {
   BillingApi,
   PortalWebsite,
@@ -17,6 +20,60 @@ export class ApplicationStack extends Stack {
     super(scope, id, props);
 
     const identity = new UserIdentity(this, 'Identity');
+
+    // ── Athena / Glue / S3 for Customer Reports ────────────────────────────
+
+    const athenaResultsBucket = new s3.Bucket(this, 'AthenaResultsBucket', {
+      bucketName: `billing-portal-athena-results-${this.account}-${this.region}`,
+      removalPolicy: RemovalPolicy.RETAIN,
+      enforceSSL: true,
+      encryption: s3.BucketEncryption.S3_MANAGED,
+      blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
+      lifecycleRules: [{ expiration: Duration.days(30) }],
+    });
+
+    const curBucket = new s3.Bucket(this, 'CurDataBucket', {
+      bucketName: `billing-portal-cur-data-${this.account}-${this.region}`,
+      removalPolicy: RemovalPolicy.RETAIN,
+      enforceSSL: true,
+      encryption: s3.BucketEncryption.S3_MANAGED,
+      blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
+    });
+
+    const glueDatabase = new glue.CfnDatabase(this, 'CurDatabase', {
+      catalogId: this.account,
+      databaseInput: {
+        name: 'billing_portal_cur',
+        description: 'Glue database for CUR 2.0 Parquet data',
+      },
+    });
+
+    const crawlerRole = new iam.Role(this, 'CurCrawlerRole', {
+      assumedBy: new iam.ServicePrincipal('glue.amazonaws.com'),
+      managedPolicies: [
+        iam.ManagedPolicy.fromAwsManagedPolicyName('service-role/AWSGlueServiceRole'),
+      ],
+    });
+    curBucket.grantRead(crawlerRole);
+
+    const crawler = new glue.CfnCrawler(this, 'CurCrawler', {
+      name: 'billing-portal-cur-crawler',
+      role: crawlerRole.roleArn,
+      databaseName: 'billing_portal_cur',
+      targets: {
+        s3Targets: [{ path: `s3://${curBucket.bucketName}/` }],
+      },
+      schemaChangePolicy: {
+        updateBehavior: 'UPDATE_IN_DATABASE',
+        deleteBehavior: 'LOG',
+      },
+    });
+    crawler.addDependency(glueDatabase);
+
+    new CfnOutput(this, 'AthenaResultsBucketName', { value: athenaResultsBucket.bucketName });
+    new CfnOutput(this, 'CurDataBucketName', { value: curBucket.bucketName });
+    new CfnOutput(this, 'GlueDatabaseName', { value: 'billing_portal_cur' });
+    new CfnOutput(this, 'GlueCrawlerName', { value: crawler.ref });
 
     // Bedrock Guardrail — content filtering for the billing assistant
     const guardrail = new CfnGuardrail(this, 'BillingAssistantGuardrail', {

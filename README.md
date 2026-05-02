@@ -45,9 +45,7 @@ When an AWS Partner uses [Billing Transfer](https://docs.aws.amazon.com/awsaccou
 
 The backend uses the [AWS Billing & Cost Management MCP Server](https://awslabs.github.io/mcp/) for read operations (cost data, billing groups, pricing plans) and direct boto3 calls for write operations (creating CUR exports, Custom Line Items) and services not yet in MCP (Athena, BCM Data Exports).
 
-**Lambda networking:** The Lambda functions are intentionally **not deployed in a VPC**. They communicate exclusively with public AWS service endpoints (Billing Conductor, Cost Explorer, Athena, Bedrock, S3) over HTTPS using IAM authentication. VPC placement would add cold start latency and NAT Gateway costs with no security benefit, since there are no private resources (databases, caches, internal services) to access.
-
-### Tech Stack
+## Tech Stack
 
 | Layer | Technology |
 |-------|-----------|
@@ -55,47 +53,7 @@ The backend uses the [AWS Billing & Cost Management MCP Server](https://awslabs.
 | Backend | Python 3.12, FastAPI, Pydantic |
 | AI | Strands Agents, Amazon Bedrock (Claude / Nova Pro), MCP protocol |
 | Infrastructure | AWS CDK (TypeScript), Nx 22 monorepo, pnpm |
-| AWS Services | Billing Conductor, Cost Explorer, BCM Data Exports, Athena, S3, Cognito |
-
-## Technology Stack & Dependencies
-
-This section documents every major tool and framework in the project, why it was chosen, and whether it runs in production or only at build/dev time.
-
-### Production Runtime
-
-| Technology | Purpose | Why This Choice |
-|---|---|---|
-| **React 19 + Vite 7** | Frontend framework and bundler | Fast HMR, ESM-native builds. Only React and its dependencies ship to CloudFront. |
-| **Cloudscape Design System** | UI component library | AWS's own design system — consistent with AWS Console UX, accessible (WCAG 2.1 AA), and purpose-built for data-heavy operational dashboards. |
-| **TanStack Router** | Client-side routing | Type-safe file-based routing with built-in search param validation. Replaces React Router with better TypeScript integration and code-splitting. |
-| **TanStack Query** | Server state management | Automatic caching, background refetching, and deduplication of API calls. Eliminates manual loading/error state management. |
-| **Tailwind CSS 4** | Utility-first CSS | Complements Cloudscape for layout and spacing. Zero runtime CSS — purged at build time. |
-| **Python 3.12 + FastAPI** | Backend API framework | Async-native, auto-generated OpenAPI docs, Pydantic validation. Runs on Lambda via Lambda Web Adapter. |
-| **Lambda Web Adapter (LWA)** | Lambda runtime adapter | Runs the FastAPI app on Lambda without code changes. Supports response streaming (`AWS_LWA_INVOKE_MODE=response_stream`) for the chat endpoint. Allows local development with `uvicorn` and production deployment on Lambda using the same code. |
-| **AppConfig (Runtime Config)** | Dynamic configuration delivery | CDK constructs register their outputs (API URLs, Cognito pool IDs) into AppConfig at deploy time. The backend reads config from AppConfig at startup; the frontend reads a `runtime-config.json` from S3. No hardcoded endpoints. |
-| **Strands Agents + Bedrock** | AI-powered billing assistant | Multi-agent orchestration with MCP tool use for natural language queries against live billing data. |
-| **AWS CDK (TypeScript)** | Infrastructure as Code | Type-safe infrastructure definitions, L2/L3 constructs for Cognito, API Gateway, Lambda, CloudFront, S3, Athena. |
-
-### Build / Dev Tooling (not shipped to production)
-
-| Technology | Purpose | Why This Choice |
-|---|---|---|
-| **pnpm** | Package manager | Strict dependency resolution, disk-efficient via content-addressable store, native workspace support for the monorepo. |
-| **@aws/nx-plugin** | Project scaffolding and build orchestration | Generates the monorepo structure, provides CDK deploy targets, Python packaging, and React build configurations. Brings in `nx`, `@nx/react`, `@nx/vite`, `@nxlv/python`, and related plugins. **Note:** This plugin's transitive dependencies account for all npm audit findings — see [Security Note](#security-note-transitive-dependencies) below. |
-| **Nx 22** | Monorepo task runner | Dependency-aware build graph, caching, and parallel execution across TypeScript and Python packages. Used via `@aws/nx-plugin`. |
-| **@nxlv/python** | Python support for Nx | Integrates Python packaging (uv/pip), linting (ruff), and testing (pytest) into the Nx build graph. Transitive dependency of `@aws/nx-plugin`. |
-| **Checkov** | IaC security scanner | Scans CDK-generated CloudFormation for security misconfigurations (open S3 buckets, missing encryption, overly permissive IAM). Run as part of security review, not in CI yet. |
-| **Vitest + Testing Library** | Frontend testing | Fast Vite-native test runner with React Testing Library for component tests. |
-| **pytest + coverage** | Python testing | Standard Python test framework with coverage reporting for billing_api and agents packages. |
-| **ESLint + Prettier + Ruff** | Linting and formatting | Consistent code style across TypeScript (ESLint/Prettier) and Python (Ruff). |
-
-### Security Note: Transitive Dependencies
-
-All npm audit vulnerabilities in this project trace to transitive dependencies of `@aws/nx-plugin` and `@swc/cli` — build-time tooling that is **never bundled into production artifacts**. The production frontend ships only React, Cloudscape, and TanStack libraries (built by Vite). The production backend is Python (FastAPI + boto3) running on Lambda.
-
-Where patched versions exist, we force them via `pnpm.overrides` in `package.json`.
-
----
+| AWS Services | Billing Conductor, Cost Explorer, BCM Data Exports, Athena, S3, Glue, Cognito |
 
 ## Features
 
@@ -135,167 +93,196 @@ Athena-powered per-customer CSV downloads from CUR 2.0 Parquet data. Searchable,
 
 Natural language queries against real billing data. Floating chat widget on every page plus a full-page view. Three specialist Strands agents: Billing Cost (calls MCP tools), Transfer Billing Knowledge (AWS docs), and AWS Knowledge (general).
 
-## Project Structure
+## Projects
 
-```
-packages/
-├── portal-website/     React frontend (Cloudscape, TanStack Router)
-├── billing_api/        FastAPI backend (MCP tools, boto3, Athena)
-├── agents/             Strands multi-agent orchestrator (Bedrock)
-├── infra/              AWS CDK infrastructure
-└── common/             Shared CDK constructs
-```
+| Project | Path | Description |
+|---------|------|-------------|
+| `@billing-partner-portal/portal-website` | `packages/portal-website` | React frontend (Cloudscape, TanStack Router, Cognito auth) |
+| `billing_partner_portal.billing_api` | `packages/billing_api` | FastAPI backend (MCP tools, boto3, Athena) |
+| `billing_partner_portal.agents` | `packages/agents` | Strands multi-agent orchestrator (Bedrock) |
+| `@billing-partner-portal/infra` | `packages/infra` | AWS CDK infrastructure |
+| `@billing-partner-portal/common-constructs` | `packages/common/constructs` | Shared CDK constructs |
 
-## Running Locally
+## Getting Started
 
 ### Prerequisites
 
-- **Node.js 20+** and **pnpm** (`npm install -g pnpm`)
-- **Python 3.12+** and **uv** (`pip install uv`)
-- **AWS CLI** configured with credentials for a bill-receiver account
-- **AWS services access**: Billing Conductor, Cost Explorer, BCM Data Exports, Athena, S3
+- [Node.js >= 20](https://nodejs.org/en/download) (we recommend [NVM](https://github.com/nvm-sh/nvm))
+- [pnpm >= 9](https://pnpm.io/installation#using-npm)
+- [Python >= 3.12](https://www.python.org/downloads/) and [UV](https://docs.astral.sh/uv/getting-started/installation/)
+- [AWS CLI v2](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html) configured with credentials for your **bill-receiver account**
+- [Amazon Bedrock model access](https://console.aws.amazon.com/bedrock/home#/modelaccess) — enable Claude Sonnet or Nova Pro in your deployment region
 
-### IAM Permissions
+> **Note:** You only need credentials for your bill-receiver (distributor) account. No downstream customer account IDs or permissions are needed — the portal discovers all billing groups and member accounts automatically via the Billing Conductor API.
 
-**Admin access is not required.** The project uses least-privilege IAM policies.
+### Deployment
 
-**For deployment (one-time CDK bootstrap + deploy):**
-
-The deploying user/role needs permissions to create CloudFormation stacks and the following resources: Lambda, API Gateway, CloudFront, S3, Cognito, AppConfig, WAF, KMS, SQS, and IAM roles. If your organization uses CDK, run `cdk bootstrap` once in the target account/region. The CDK bootstrap roles handle subsequent deployments.
-
-**For runtime (Lambda execution role):**
-
-The Lambda function's IAM policy is defined in [`packages/infra/billing-portal-policy.json`](packages/infra/billing-portal-policy.json). It grants only the permissions the application needs:
-
-| Service | Access Level | Purpose |
-|---|---|---|
-| Cost Explorer | Read | Dashboard KPIs, cost trends, anomalies, forecasts |
-| Billing Conductor | Read + Write (CLIs only) | Billing groups, pricing plans, create/update custom line items |
-| BCM Data Exports | Read + Write | List, create, and manage CUR exports |
-| Athena + Glue | Read + Execute | Query CUR Parquet data for per-customer reports |
-| S3 | Read + Write (scoped buckets) | CUR delivery and Athena query results |
-| Bedrock | Invoke | AI billing assistant (Claude / Nova Pro) |
-| Organizations | Read | List accounts, describe organization |
-| Budgets | Read | Budget utilization alerts |
-| Pricing | Read | Service pricing lookups |
-| Compute Optimizer | Read | Rightsizing recommendations |
-
-The policy uses scoped S3 resources (`billing-portal-cur-*`, `billing-portal-athena-results-*`) rather than `*` for write operations.
-
-### 1. Clone and install
+#### Step 1: Install Dependencies
 
 ```bash
 git clone <repository-url>
 cd billing-transfer-automation-portal
-
-# Install frontend dependencies
 pnpm install
-
-# Install Python dependencies
 uv sync
 ```
 
-### 2. Configure AWS credentials
-
-You need credentials for a **bill-receiver account** — the AWS account that receives transferred billing from customer accounts via [Billing Transfer](https://docs.aws.amazon.com/awsaccountbilling/latest/aboutv2/orgs_transfer_billing.html). This account must have:
-
-- **Billing Conductor** — billing groups, pricing plans, custom line items
-- **Cost Explorer** — cost and usage data
-- **BCM Data Exports** — CUR export management
-- **Athena + S3** — querying CUR Parquet data for per-customer reports
-- **Cognito** — user authentication (created by CDK)
-
-```bash
-# Configure your AWS CLI profile for the bill-receiver account
-aws configure --profile my-billing-profile
-
-export AWS_PROFILE=my-billing-profile
-export AWS_REGION=us-east-1
-```
-
-Copy and edit the environment file:
+#### Step 2: Configure Environment
 
 ```bash
 cp .env.example .env
-# Fill in:
-#   AWS_PROFILE       — your CLI profile name from above
-#   AWS_ACCOUNT_ID    — your 12-digit bill-receiver account ID
-#   ATHENA_RESULTS_BUCKET — S3 bucket for Athena query results
-#   ATHENA_DATABASE / ATHENA_TABLE — update if your CUR Glue table differs
 ```
 
-### 3. Start the backend
+Edit `.env` with your bill-receiver account details:
 
 ```bash
-cd packages/billing_api
-uvicorn billing_partner_portal_billing_api.main:app --reload --port 8000
+AWS_REGION=us-east-1
+AWS_ACCOUNT_ID=123456789012
+AWS_PROFILE=your-billing-profile
+BEDROCK_MODEL_ID=us.anthropic.claude-sonnet-4-20250514-v1:0
 ```
 
-The backend launches the MCP server automatically on first request. Verify at http://localhost:8000/echo?message=hello
+The remaining values (`ATHENA_*`, `BEDROCK_GUARDRAIL_*`) are populated automatically after CDK deploy.
 
-### 4. Start the frontend
-
-```bash
-# In a separate terminal, from the project root
-pnpm nx run @billing-partner-portal/portal-website:serve-local --skip-nx-cache
-```
-
-Open http://localhost:4200
-
-### 5. (Optional) Run both with one command
-
-```bash
-pnpm nx run @billing-partner-portal/portal-website:serve-local --skip-nx-cache
-```
-
-This starts both the backend (port 8000) and frontend (port 4200) together.
-
-## Deploying to AWS
-
-### 1. Bootstrap CDK (one-time per account/region)
+#### Step 3: Bootstrap CDK (First Time Only)
 
 ```bash
 pnpm nx run @billing-partner-portal/infra:bootstrap
 ```
 
-This creates the CDK toolkit stack (S3 bucket, IAM roles) in your account. Required once per account/region combination.
-
-### 2. Synthesize the CloudFormation template
-
-```bash
-pnpm nx run @billing-partner-portal/infra:synth --configuration=skip-lint
-```
-
-This generates the CloudFormation template in `dist/packages/infra/cdk.out/`. Review the output to verify resources before deploying.
-
-### 3. Deploy
+#### Step 4: Deploy Infrastructure
 
 ```bash
 pnpm nx run @billing-partner-portal/infra:deploy
 ```
 
-This deploys the full stack: Lambda (FastAPI backend via Lambda Web Adapter), API Gateway, CloudFront, S3, Cognito, AppConfig, WAF, KMS, and Bedrock Guardrail.
+This deploys:
+- **Cognito** — User Pool for authentication (self-signup disabled)
+- **API Gateway + Lambda** — FastAPI backend
+- **CloudFront + S3** — React frontend hosting
+- **Bedrock Guardrail** — Content filtering for the billing assistant
+- **S3 buckets** — Athena query results and CUR data storage
+- **Glue database + crawler** — Auto-catalogs CUR Parquet data for Athena queries
 
-After deployment, CDK outputs the CloudFront URL and API endpoint. Update your `.env` with:
-- `BEDROCK_GUARDRAIL_ID` — from the CDK output
+The deploy outputs include the CloudFront URL, Cognito User Pool ID, API Gateway endpoint, Athena results bucket name, CUR data bucket name, and Glue crawler name.
 
-### 4. Verify
+#### Step 5: Update `.env` with Deploy Outputs
+
+After deploy, update `.env` with the output values:
 
 ```bash
-# Check the CloudFront URL from CDK output
-curl https://<cloudfront-domain>/api/echo?message=hello
-
-# Verify the guardrail was created
-aws bedrock list-guardrails --region us-east-1
+ATHENA_DATABASE=billing_portal_cur
+ATHENA_TABLE=cur_data                    # table name created by the Glue crawler
+ATHENA_RESULTS_BUCKET=billing-portal-athena-results-123456789012-us-east-1
+BEDROCK_GUARDRAIL_ID=abc123def456        # from CDK output
+BEDROCK_GUARDRAIL_VERSION=DRAFT
 ```
 
-## Known Limitations & Roadmap
+#### Step 6: Create Users
 
-- **IAM policy not yet in CDK** — The Lambda runtime permissions (`billing-portal-policy.json`) must be attached manually. A future update will wire these into the CDK stack so `cdk deploy` handles IAM end-to-end with no manual steps.
-- **Local-only deployment** — Currently runs from a developer laptop. Target state is a full `cdk deploy` that provisions everything (Lambda, API Gateway, CloudFront, Cognito, IAM) in one command.
+Users are managed via Cognito (self-signup is disabled for security):
+
+1. Open the [Cognito console](https://console.aws.amazon.com/cognito/v2/idp/user-pools)
+2. Select the `billing-partner-*` User Pool
+3. Create users with temporary passwords
+
+#### Step 7: Run the Glue Crawler (After First CUR Export)
+
+Once you've created CUR exports via the portal's CUR Manager page (`/cur-manager`), run the Glue crawler to catalog the data:
+
+1. Open the [Glue console](https://console.aws.amazon.com/glue/home#/v2/data-catalog/crawlers)
+2. Select `billing-portal-cur-crawler`
+3. Click **Run** — this creates the Athena table from the CUR Parquet schema
+4. Note the table name it creates and update `ATHENA_TABLE` in `.env` if different from `cur_data`
+
+### Local Development
+
+Run the application locally against your AWS account. Requires AWS CLI credentials configured for the bill-receiver account.
+
+#### Additional Prerequisites
+
+- [Docker](https://www.docker.com/) — required for bundling Lambda functions during local CDK builds
+
+#### Start the Application
+
+```bash
+pnpm nx run @billing-partner-portal/portal-website:serve-local --skip-nx-cache
+```
+
+This starts both the backend and frontend together:
+
+| Service | URL |
+|---|---|
+| Frontend | http://localhost:4200 |
+| Backend API | http://localhost:8000 |
+
+Verify the backend is running: http://localhost:8000/echo?message=hello
+
+#### Frontend Only (Against Deployed APIs)
+
+```bash
+pnpm nx run @billing-partner-portal/portal-website:serve
+```
+
+#### Backend Only
+
+```bash
+cd packages/billing_api
+uv run fastapi dev billing_partner_portal_billing_api/main.py --port 8000
+```
+
+#### Load Runtime Config (After Deployment)
+
+Download Cognito and API config for local auth:
+
+```bash
+pnpm nx run @billing-partner-portal/portal-website:load:runtime-config
+```
+
+## Build & Test
+
+```bash
+# Build everything
+pnpm nx run-many --target build --all
+
+# Test everything
+pnpm nx run-many --target test --all
+
+# Lint and fix
+pnpm nx run-many --target lint --configuration=fix --all
+```
+
+## Infrastructure Targets
+
+```bash
+# Synthesize CloudFormation
+pnpm nx run @billing-partner-portal/infra:synth
+
+# Deploy
+pnpm nx run @billing-partner-portal/infra:deploy
+
+# Destroy
+pnpm nx run @billing-partner-portal/infra:destroy
+
+# Run Checkov security scan
+pnpm nx run @billing-partner-portal/infra:checkov
+```
+
+## API Targets
+
+```bash
+# Generate OpenAPI spec
+pnpm nx run billing_partner_portal.billing_api:openapi
+
+# Run backend tests
+pnpm nx run billing_partner_portal.billing_api:test
+
+# Serve backend locally
+pnpm nx run billing_partner_portal.billing_api:serve
+```
 
 ## Documentation
 
+- [Project Status & Backlog](docs/PROJECT_STATUS.md)
+- [Demo Script](docs/DEMO_SCRIPT.md)
 - [CUR Export Manager Technical Docs](docs/CUR_EXPORT_MANAGER.md)
-- [Setup Guide](SETUP.md)
 - [AWS Billing Transfer Documentation](https://docs.aws.amazon.com/awsaccountbilling/latest/aboutv2/orgs_transfer_billing.html)

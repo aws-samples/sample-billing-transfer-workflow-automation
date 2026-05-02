@@ -90,7 +90,9 @@
         "description": "Load runtime config from your deployed stack for dev purposes. You must set your AWS CLI credentials whilst calling 'pnpm exec nx run @billing-partner-portal/portal-website:load:runtime-config'"
       },
       "options": {
-        "command": "aws s3 cp s3://`aws cloudformation describe-stacks --query \"Stacks[?starts_with(StackName, 'billing-partner-portal-')][].Outputs[] | [?contains(OutputKey, 'PortalWebsiteWebsiteBucketName')].OutputValue\" --output text`/runtime-config.json \"{projectRoot}/public/runtime-config.json\""
+        "commands": [
+          "node -e \"const{execSync}=require('child_process');const b=execSync('aws cloudformation describe-stacks --query \\\"Stacks[?starts_with(StackName,\\'billing-partner-portal-\\')][].Outputs[]|[?contains(OutputKey,\\'PortalWebsiteWebsiteBucketName\\')].OutputValue\\\" --output text').toString().trim();execSync('aws s3 cp s3://'+b+'/runtime-config.json packages/portal-website/public/runtime-config.json',{stdio:'inherit'})\""
+        ]
       }
     },
     "preview": {

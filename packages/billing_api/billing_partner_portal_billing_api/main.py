@@ -1755,6 +1755,32 @@ async def bulk_create_missing(input: BulkCreateInput) -> BulkCreateResult:
     return await loop.run_in_executor(None, _bulk_create_missing, input)
 
 
+GLUE_CRAWLER_NAME = os.environ.get("GLUE_CRAWLER_NAME", "billing-portal-cur-crawler")
+
+
+class CrawlerStatus(BaseModel):
+    status: str
+    message: str
+
+
+@app.post("/cur-manager/run-crawler")
+@tracer.capture_method
+async def run_crawler() -> CrawlerStatus:
+    """Start the Glue crawler to catalog CUR data for Athena queries."""
+    glue_client = _boto_session().client("glue")
+    try:
+        resp = glue_client.get_crawler(Name=GLUE_CRAWLER_NAME)
+        state = resp["Crawler"]["State"]
+        if state == "RUNNING":
+            return CrawlerStatus(status="ALREADY_RUNNING", message="Crawler is already running.")
+        glue_client.start_crawler(Name=GLUE_CRAWLER_NAME)
+        return CrawlerStatus(status="STARTED", message="Crawler started. Table will be available in a few minutes.")
+    except glue_client.exceptions.EntityNotFoundException:
+        return CrawlerStatus(status="NOT_FOUND", message=f"Crawler '{GLUE_CRAWLER_NAME}' not found. Deploy infrastructure first.")
+    except glue_client.exceptions.CrawlerRunningException:
+        return CrawlerStatus(status="ALREADY_RUNNING", message="Crawler is already running.")
+
+
 # ── Customer Reports ────────────────────────────────────────────────────────
 
 
@@ -1831,16 +1857,54 @@ def _athena_results(query_id: str) -> list[dict]:
     return rows
 
 
+def _detect_cur_schema() -> str:
+    """Detect whether the Athena table uses legacy CUR (year/month partitions) or CUR 2.0 (BILLING_PERIOD column).
+    Returns 'legacy' or 'cur2'."""
+    glue = _boto_session().client("glue")
+    try:
+        resp = glue.get_table(DatabaseName=ATHENA_DATABASE, Name=ATHENA_TABLE)
+        parts = [p["Name"] for p in resp["Table"].get("PartitionKeys", [])]
+        if "year" in parts and "month" in parts:
+            return "legacy"
+    except Exception:
+        pass
+    return "cur2"
+
+
+_cur_schema: str | None = None
+
+
+def _get_cur_schema() -> str:
+    global _cur_schema
+    if _cur_schema is None:
+        _cur_schema = _detect_cur_schema()
+        logger.info(f"Detected CUR schema: {_cur_schema}")
+    return _cur_schema
+
+
 def _list_customer_reports() -> CustomerReportsData:
     """Query Athena for available billing periods and accounts."""
-    query = (
-        'SELECT "BILLING_PERIOD", line_item_usage_account_id,'
-        " line_item_usage_account_name, count(*) as cnt"
-        " FROM "
-        + ATHENA_TABLE  # nosec B608 - ATHENA_TABLE is a module-level constant
-        + ' GROUP BY "BILLING_PERIOD", line_item_usage_account_id, line_item_usage_account_name'
-        ' ORDER BY "BILLING_PERIOD" DESC, line_item_usage_account_id'
-    )
+    schema = _get_cur_schema()
+    if schema == "legacy":
+        query = (
+            "SELECT concat(year, '-', lpad(month, 2, '0')) as BILLING_PERIOD,"
+            " line_item_usage_account_id,"
+            " line_item_usage_account_id as line_item_usage_account_name,"
+            " count(*) as cnt"
+            " FROM "
+            + ATHENA_TABLE  # nosec B608 - ATHENA_TABLE is a module-level constant
+            + " GROUP BY year, month, line_item_usage_account_id"
+            " ORDER BY year DESC, month DESC, line_item_usage_account_id"
+        )
+    else:
+        query = (
+            'SELECT "BILLING_PERIOD", line_item_usage_account_id,'
+            " line_item_usage_account_name, count(*) as cnt"
+            " FROM "
+            + ATHENA_TABLE  # nosec B608 - ATHENA_TABLE is a module-level constant
+            + ' GROUP BY "BILLING_PERIOD", line_item_usage_account_id, line_item_usage_account_name'
+            ' ORDER BY "BILLING_PERIOD" DESC, line_item_usage_account_id'
+        )
     qid = _athena_query(query)
     status = _athena_wait(qid)
     if status != "SUCCEEDED":
@@ -1880,10 +1944,16 @@ def _generate_customer_csv(billing_period: str, account_id: str | None) -> str:
     if account_id and not re.fullmatch(r"\d{12}", account_id):
         raise ValueError("Invalid account_id format")
 
-    params = [billing_period]
-    query = "SELECT * FROM " + ATHENA_TABLE + ' WHERE "BILLING_PERIOD" = ?'  # nosec B608 - parameterized query
+    params = []
+    schema = _get_cur_schema()
+    if schema == "legacy":
+        params = [billing_period[:4], str(int(billing_period[5:7]))]
+        query = "SELECT * FROM " + ATHENA_TABLE + " WHERE year = cast(? as varchar) AND month = cast(? as varchar)"  # nosec B608 - parameterized query
+    else:
+        params = [billing_period]
+        query = "SELECT * FROM " + ATHENA_TABLE + ' WHERE "BILLING_PERIOD" = cast(? as varchar)'  # nosec B608 - parameterized query
     if account_id:
-        query += " AND line_item_usage_account_id = ?"
+        query += " AND line_item_usage_account_id = cast(? as varchar)"
         params.append(account_id)
     qid = _athena_query(query, parameters=params)
     status = _athena_wait(qid, timeout=60)

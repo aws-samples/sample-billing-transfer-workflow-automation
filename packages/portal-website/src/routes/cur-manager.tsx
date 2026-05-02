@@ -109,6 +109,7 @@ function CurManagerPage() {
   const [showCreate, setShowCreate] = useState(false);
   const [creating, setCreating] = useState(false);
   const [bulkCreating, setBulkCreating] = useState(false);
+  const [crawlerLoading, setCrawlerLoading] = useState(false);
   const [flashItems, setFlashItems] = useState<any[]>([]);
   const [selectedExports, setSelectedExports] = useState<CurExportInfo[]>([]);
   const [deleting, setDeleting] = useState(false);
@@ -125,7 +126,7 @@ function CurManagerPage() {
   ]);
 
   const [selectedBg, setSelectedBg] = useState<any>(null);
-  const [newBucket, setNewBucket] = useState('my-billing-transfer-cur-bucket');
+  const [newBucket, setNewBucket] = useState('billing-portal-cur-data-784103257330-us-east-1');
   const [newFormat, setNewFormat] = useState({
     label: 'Parquet (recommended)',
     value: 'PARQUET',
@@ -239,7 +240,7 @@ function CurManagerPage() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          s3_bucket: 'my-billing-transfer-cur-bucket',
+          s3_bucket: 'billing-portal-cur-data-784103257330-us-east-1',
           format: 'PARQUET',
         }),
       });
@@ -250,6 +251,24 @@ function CurManagerPage() {
       flash('error', e.message);
     } finally {
       setBulkCreating(false);
+    }
+  };
+
+  const handleRunCrawler = async () => {
+    setCrawlerLoading(true);
+    try {
+      const resp = await fetch(`${apiBase}/cur-manager/run-crawler`, {
+        method: 'POST',
+      });
+      const result = await resp.json();
+      flash(
+        result.status === 'STARTED' ? 'success' : result.status === 'ALREADY_RUNNING' ? 'info' : 'error',
+        result.message,
+      );
+    } catch (e: any) {
+      flash('error', e.message);
+    } finally {
+      setCrawlerLoading(false);
     }
   };
 
@@ -280,9 +299,14 @@ function CurManagerPage() {
           variant="h1"
           description="Manage Cost and Usage Report exports across all billing transfer relationships"
           actions={
-            <Button variant="primary" onClick={() => setShowCreate(true)}>
-              Create export
-            </Button>
+            <SpaceBetween direction="horizontal" size="xs">
+              <Button loading={crawlerLoading} onClick={handleRunCrawler}>
+                Run crawler
+              </Button>
+              <Button variant="primary" onClick={() => setShowCreate(true)}>
+                Create export
+              </Button>
+            </SpaceBetween>
           }
         >
           CUR Export Manager

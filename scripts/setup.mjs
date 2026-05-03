@@ -100,7 +100,12 @@ async function main() {
   // Athena settings
   console.log('\n── Athena / Glue settings ──');
   console.log('These configure the data catalog for Customer Reports.');
-  console.log('Press Enter to accept defaults — CDK creates these resources automatically.\n');
+  console.log('CDK creates these resources automatically. Press Enter to accept defaults.');
+  console.log(`\n  Example defaults for your account:`);
+  console.log(`    Glue database:      billing_portal_cur`);
+  console.log(`    Athena results:     billing-portal-athena-results-${awsAccountId}-${awsRegion}`);
+  console.log(`    CUR data bucket:    billing-portal-cur-data-${awsAccountId}-${awsRegion}`);
+  console.log(`    Glue crawler:       billing-portal-cur-crawler\n`);
   const athenaDb = await ask(
     'Glue database name (e.g., billing_portal_cur)',
     existing.ATHENA_DATABASE || 'billing_portal_cur',
@@ -110,7 +115,7 @@ async function main() {
     existing.ATHENA_TABLE || 'cur_data',
   );
   const athenaResultsBucket = await ask(
-    'S3 bucket for Athena query results (e.g., my-athena-results-123456789012)',
+    'S3 bucket for Athena query results',
     existing.ATHENA_RESULTS_BUCKET || `billing-portal-athena-results-${awsAccountId}-${awsRegion}`,
   );
 
@@ -119,11 +124,11 @@ async function main() {
   console.log('The CUR bucket stores Cost and Usage Report data from BCM Data Exports.');
   console.log('The crawler catalogs this data so Athena can query it.\n');
   const curBucketName = await ask(
-    'S3 bucket for CUR data (e.g., my-cur-data-123456789012)',
+    'S3 bucket for CUR data',
     existing.CUR_BUCKET_NAME || `billing-portal-cur-data-${awsAccountId}-${awsRegion}`,
   );
   const crawlerName = await ask(
-    'Glue crawler name (e.g., billing-portal-cur-crawler)',
+    'Glue crawler name',
     existing.GLUE_CRAWLER_NAME || 'billing-portal-cur-crawler',
   );
 

@@ -1593,13 +1593,15 @@ def _create_cur_export(input: CreateCurExportInput) -> CreateCurExportResult:
         billing_client = _boto_session().client("billing")
         resp = billing_client.list_billing_views()
         views = resp.get("BillingViews", resp.get("billingViews", []))
-        view_type = "BILLING_TRANSFER_SHOWBACK" if input.billing_view == "SHOWBACK" else "BILLING_TRANSFER_MY_VIEW"
-        # Find the most recent matching view for this source account
+        view_type = "BILLING_TRANSFER_SHOWBACK" if input.billing_view == "SHOWBACK" else "BILLING_TRANSFER"
+        # Extract account ID from billing group name (e.g., bg-321023117679 → 321023117679)
+        bg_account = input.billing_group_name.replace("bg-", "")
         for v in views:
             vtype = v.get("billingViewType", v.get("BillingViewType", ""))
-            if vtype == view_type:
+            src = v.get("sourceAccountId", v.get("SourceAccountId", ""))
+            if vtype == view_type and src == bg_account:
                 billing_view_arn = v.get("arn", v.get("Arn", ""))
-                break  # take first match
+                break
     except Exception as e:
         logger.warning(f"Could not resolve billing view ARN: {e}")
 

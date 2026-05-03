@@ -3,6 +3,7 @@
   "version": "0.0.0",
   "license": "MIT",
   "scripts": {
+    "setup": "node scripts/setup.mjs",
     "build": "nx run-many --target build",
     "lint": "nx run-many --target lint --configuration=fix",
     "build:skip-lint": "nx run-many --target build --configuration=skip-lint",

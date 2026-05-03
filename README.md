@@ -129,19 +129,10 @@ uv sync
 #### Step 2: Configure Environment
 
 ```bash
-cp .env.example .env
+pnpm setup
 ```
 
-Edit `.env` with your bill-receiver account details:
-
-```bash
-AWS_REGION=us-east-1
-AWS_ACCOUNT_ID=123456789012
-AWS_PROFILE=your-billing-profile
-BEDROCK_MODEL_ID=amazon.nova-pro-v1:0
-```
-
-> **Note:** `.env` is only used for local development. The deployed application gets all configuration from CDK (environment variables on the Fargate container).
+The interactive setup prompts for your AWS profile, region, and Bedrock model — auto-detecting values where possible. It generates a `.env` file for local development. The deployed application gets all configuration from CDK.
 
 #### Step 3: Build
 

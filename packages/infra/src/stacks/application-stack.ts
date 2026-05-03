@@ -84,6 +84,7 @@ export class ApplicationStack extends Stack {
       ],
     });
     curBucket.grantRead(crawlerRole);
+    glueKey.grantEncryptDecrypt(crawlerRole);
 
     const glueKey = new kms.Key(this, 'GlueEncryptionKey', {
       enableKeyRotation: true,

@@ -70,16 +70,22 @@ class DashboardData(BaseModel):
 
 def _mcp_env():
     """Minimal env vars for the MCP subprocess — only what it needs."""
-    return {
+    env = {
         "FASTMCP_LOG_LEVEL": "ERROR",
-        "AWS_PROFILE": os.environ.get("AWS_PROFILE", "default"),
         "AWS_REGION": os.environ.get("AWS_REGION", "us-east-1"),
-        "AWS_ACCESS_KEY_ID": os.environ.get("AWS_ACCESS_KEY_ID", ""),
-        "AWS_SECRET_ACCESS_KEY": os.environ.get("AWS_SECRET_ACCESS_KEY", ""),
-        "AWS_SESSION_TOKEN": os.environ.get("AWS_SESSION_TOKEN", ""),
         "HOME": os.environ.get("HOME", ""),
         "PATH": os.environ.get("PATH", ""),
     }
+    # Pass profile only if explicitly set (local dev); in Fargate, use task role
+    profile = os.environ.get("AWS_PROFILE")
+    if profile:
+        env["AWS_PROFILE"] = profile
+    # Pass explicit credentials if present (Fargate task role via ECS credential provider)
+    for key in ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI"):
+        val = os.environ.get(key, "")
+        if val:
+            env[key] = val
+    return env
 
 
 def _mcp_text(result) -> str:

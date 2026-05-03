@@ -53,6 +53,20 @@ export class ApplicationStack extends Stack {
       serverAccessLogsPrefix: 'access-logs/',
     });
 
+    // Allow BCM Data Exports to write CUR data to this bucket
+    curBucket.addToResourcePolicy(
+      new iam.PolicyStatement({
+        sid: 'AllowBCMDataExportsWrite',
+        effect: iam.Effect.ALLOW,
+        principals: [
+          new iam.ServicePrincipal('bcm-data-exports.amazonaws.com'),
+          new iam.ServicePrincipal('billingreports.amazonaws.com'),
+        ],
+        actions: ['s3:GetBucketPolicy', 's3:PutObject'],
+        resources: [curBucket.bucketArn, `${curBucket.bucketArn}/*`],
+      }),
+    );
+
     const glueDatabase = new glue.CfnDatabase(this, 'CurDatabase', {
       catalogId: this.account,
       databaseInput: {

@@ -79,7 +79,7 @@ function HomePage() {
   const [showAllRows, setShowAllRows] = useState(false);
   const PAGE_SIZE = 10;
 
-  const { apiBase, apiFetch } = useApiFetch();
+  const { apiFetch } = useApiFetch();
 
   useEffect(() => {
     let cancelled = false;

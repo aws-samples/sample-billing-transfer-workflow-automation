@@ -4,7 +4,6 @@ import { useAuth } from 'react-oidc-context';
 
 /**
  * Returns an authenticated fetch function and the API base URL.
- * Uses the generated client's auth in deployed mode, raw fetch in serve-local.
  */
 export function useApiFetch() {
   const runtimeConfig = useContext(RuntimeConfigContext);
@@ -19,8 +18,9 @@ export function useApiFetch() {
     const headers: Record<string, string> = {
       ...(init?.headers as Record<string, string>),
     };
-    if (auth.user?.id_token) {
-      headers['Authorization'] = auth.user.id_token;
+    const token = auth?.user?.id_token;
+    if (token) {
+      headers['Authorization'] = token;
     }
     if (init?.body && !headers['Content-Type']) {
       headers['Content-Type'] = 'application/json';

@@ -1,11 +1,20 @@
 import { ApplicationStage } from './stages/application-stage.js';
 import { App } from ':billing-partner-portal/common-constructs';
-import { config } from 'dotenv';
+import { readFileSync, existsSync } from 'fs';
 import { resolve, dirname } from 'path';
 import { fileURLToPath } from 'url';
 
+// Load .env if present (for AWS_ACCOUNT_ID and AWS_REGION)
 const __dirname = dirname(fileURLToPath(import.meta.url));
-config({ path: resolve(__dirname, '../../..', '.env') });
+const envPath = resolve(__dirname, '../../..', '.env');
+if (existsSync(envPath)) {
+  for (const line of readFileSync(envPath, 'utf8').split('\n')) {
+    const match = line.match(/^([A-Z_][A-Z0-9_]*)=(.*)/);
+    if (match && !process.env[match[1]]) {
+      process.env[match[1]] = match[2];
+    }
+  }
+}
 
 const app = new App();
 

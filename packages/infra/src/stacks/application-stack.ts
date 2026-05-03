@@ -89,6 +89,13 @@ export class ApplicationStack extends Stack {
       enableKeyRotation: true,
       description: 'KMS key for Glue crawler encryption',
     });
+    glueKey.addToResourcePolicy(
+      new iam.PolicyStatement({
+        actions: ['kms:Encrypt', 'kms:Decrypt', 'kms:ReEncrypt*', 'kms:GenerateDataKey*', 'kms:DescribeKey'],
+        principals: [new iam.ServicePrincipal(`logs.${this.region}.amazonaws.com`)],
+        resources: ['*'],
+      }),
+    );
     glueKey.grantEncryptDecrypt(crawlerRole);
     crawlerRole.addToPrincipalPolicy(
       new iam.PolicyStatement({

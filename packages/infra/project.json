@@ -48,7 +48,7 @@
       "dependsOn": ["^build", "compile"],
       "options": {
         "cwd": "{projectRoot}",
-        "command": "cdk deploy --all --require-approval=never"
+        "command": "cdk deploy '**' --require-approval=never"
       }
     },
     "deploy-ci": {

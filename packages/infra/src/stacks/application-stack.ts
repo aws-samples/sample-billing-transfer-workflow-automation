@@ -109,14 +109,34 @@ export class ApplicationStack extends Stack {
       },
     );
 
+    // Build crawler targets: always include the new CUR 2.0 bucket,
+    // plus an optional legacy CUR bucket if configured via context or env
+    const legacyCurPath = this.node.tryGetContext('legacyCurS3Path')
+      || process.env.LEGACY_CUR_S3_PATH
+      || '';
+    const s3Targets: glue.CfnCrawler.S3TargetProperty[] = [
+      { path: `s3://${curBucket.bucketName}/` },
+    ];
+    if (legacyCurPath) {
+      s3Targets.push({ path: legacyCurPath });
+      // Grant crawler read access to the legacy bucket
+      crawlerRole.addToPrincipalPolicy(
+        new iam.PolicyStatement({
+          actions: ['s3:GetObject', 's3:ListBucket'],
+          resources: [
+            `arn:aws:s3:::${legacyCurPath.replace('s3://', '').split('/')[0]}`,
+            `arn:aws:s3:::${legacyCurPath.replace('s3://', '').split('/')[0]}/*`,
+          ],
+        }),
+      );
+    }
+
     const crawler = new glue.CfnCrawler(this, 'CurCrawler', {
       name: 'billing-portal-cur-crawler',
       role: crawlerRole.roleArn,
       databaseName: 'billing_portal_cur',
       crawlerSecurityConfiguration: glueSecurityConfig.ref,
-      targets: {
-        s3Targets: [{ path: `s3://${curBucket.bucketName}/` }],
-      },
+      targets: { s3Targets },
       schemaChangePolicy: {
         updateBehavior: 'UPDATE_IN_DATABASE',
         deleteBehavior: 'LOG',

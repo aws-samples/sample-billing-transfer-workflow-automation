@@ -77,13 +77,22 @@ function CustomerReportsPage() {
     currentPage * pageSize,
   );
 
-  const handleDownload = (billingPeriod: string, accountId?: string) => {
+  const handleDownload = async (billingPeriod: string, accountId?: string) => {
     const params = new URLSearchParams({ billing_period: billingPeriod });
     if (accountId) params.set('account_id', accountId);
-    window.open(
-      `${apiBase}/customer-reports/download?${params.toString()}`,
-      '_blank',
-    );
+    try {
+      const resp = await apiFetch(`/customer-reports/download?${params.toString()}`);
+      if (!resp.ok) throw new Error(`Download failed: ${resp.status}`);
+      const blob = await resp.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `cur-${billingPeriod}${accountId ? `-${accountId}` : ''}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (e) {
+      console.error(e);
+    }
   };
 
   const periodOptions = [

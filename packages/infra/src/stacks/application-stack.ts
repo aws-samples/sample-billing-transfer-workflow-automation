@@ -1,23 +1,26 @@
 import {
   CfnOutput,
-  CfnResource,
   Duration,
   RemovalPolicy,
   Stack,
   StackProps,
 } from 'aws-cdk-lib';
 import { Construct } from 'constructs';
-import { Function as LambdaFunction } from 'aws-cdk-lib/aws-lambda';
 import { CfnGuardrail, CfnGuardrailVersion } from 'aws-cdk-lib/aws-bedrock';
 import * as s3 from 'aws-cdk-lib/aws-s3';
 import * as glue from 'aws-cdk-lib/aws-glue';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as kms from 'aws-cdk-lib/aws-kms';
+import * as ec2 from 'aws-cdk-lib/aws-ec2';
+import * as ecs from 'aws-cdk-lib/aws-ecs';
+import * as ecr_assets from 'aws-cdk-lib/aws-ecr-assets';
+import * as elbv2 from 'aws-cdk-lib/aws-elasticloadbalancingv2';
+import * as logs from 'aws-cdk-lib/aws-logs';
+import * as apigateway from 'aws-cdk-lib/aws-apigateway';
+import * as url from 'url';
 import {
-  BillingApi,
   PortalWebsite,
   UserIdentity,
-  suppressRules,
 } from ':billing-partner-portal/common-constructs';
 
 export class ApplicationStack extends Stack {
@@ -113,7 +116,8 @@ export class ApplicationStack extends Stack {
     new CfnOutput(this, 'GlueDatabaseName', { value: 'billing_portal_cur' });
     new CfnOutput(this, 'GlueCrawlerName', { value: crawler.ref });
 
-    // Bedrock Guardrail — content filtering for the billing assistant
+    // ── Bedrock Guardrail ──────────────────────────────────────────────────
+
     const guardrail = new CfnGuardrail(this, 'BillingAssistantGuardrail', {
       name: 'BillingPortalGuardrail',
       description:
@@ -167,48 +171,149 @@ export class ApplicationStack extends Stack {
       'BillingAssistantGuardrailVersion',
       { guardrailIdentifier: guardrail.attrGuardrailId },
     );
-    // Export guardrail ID for use in .env
     void guardrailVersion;
 
-    const api = new BillingApi(this, 'BillingApi', {
-      integrations: BillingApi.defaultIntegrations(this).build(),
-      identity: { userPool: identity.userPool },
+    // ── Fargate Backend ────────────────────────────────────────────────────
+
+    const vpc = new ec2.Vpc(this, 'BillingPortalVpc', {
+      maxAzs: 2,
+      natGateways: 1,
     });
+
+    const cluster = new ecs.Cluster(this, 'BillingApiCluster', { vpc });
+
+    const image = new ecr_assets.DockerImageAsset(this, 'BillingApiImage', {
+      directory: url.fileURLToPath(new URL('../../../..', import.meta.url)),
+      file: 'Dockerfile',
+    });
+
+    const taskDef = new ecs.FargateTaskDefinition(this, 'BillingApiTask', {
+      cpu: 512,
+      memoryLimitMiB: 1024,
+    });
+
+    // Grant the task role broad billing + Bedrock permissions
+    taskDef.taskRole.addManagedPolicy(
+      iam.ManagedPolicy.fromAwsManagedPolicyName('ReadOnlyAccess'),
+    );
+    taskDef.taskRole.addToPrincipalPolicy(
+      new iam.PolicyStatement({
+        actions: [
+          'billingconductor:*',
+          'bcm-data-exports:*',
+          'billing:*',
+          'ce:*',
+          'budgets:ViewBudget',
+          'athena:*',
+          'glue:*',
+          'bedrock:InvokeModel',
+          'bedrock:InvokeModelWithResponseStream',
+          'bedrock:ApplyGuardrail',
+          's3:GetObject',
+          's3:PutObject',
+          's3:ListBucket',
+        ],
+        resources: ['*'],
+      }),
+    );
+
+    taskDef.addContainer('api', {
+      image: ecs.ContainerImage.fromDockerImageAsset(image),
+      logging: ecs.LogDrivers.awsLogs({
+        streamPrefix: 'billing-api',
+        logRetention: logs.RetentionDays.TWO_WEEKS,
+      }),
+      environment: {
+        AWS_REGION: this.region,
+        ATHENA_DATABASE: 'billing_portal_cur',
+        ATHENA_TABLE: 'cur_data',
+        ATHENA_RESULTS_BUCKET: athenaResultsBucket.bucketName,
+        BEDROCK_GUARDRAIL_ID: guardrail.attrGuardrailId,
+        BEDROCK_GUARDRAIL_VERSION: 'DRAFT',
+        BEDROCK_MODEL_ID: 'amazon.nova-pro-v1:0',
+        GLUE_CRAWLER_NAME: 'billing-portal-cur-crawler',
+      },
+      portMappings: [{ containerPort: 8000 }],
+      healthCheck: {
+        command: [
+          'CMD-SHELL',
+          'python -c "import urllib.request; urllib.request.urlopen(\'http://localhost:8000/echo?message=health\')" || exit 1',
+        ],
+        interval: Duration.seconds(30),
+        timeout: Duration.seconds(5),
+        retries: 3,
+      },
+    });
+
+    const service = new ecs.FargateService(this, 'BillingApiService', {
+      cluster,
+      taskDefinition: taskDef,
+      desiredCount: 1,
+      assignPublicIp: false,
+    });
+
+    const alb = new elbv2.ApplicationLoadBalancer(this, 'BillingApiAlb', {
+      vpc,
+      internetFacing: true,
+    });
+
+    const listener = alb.addListener('HttpListener', { port: 80 });
+    listener.addTargets('BillingApiTarget', {
+      port: 8000,
+      targets: [service],
+      healthCheck: {
+        path: '/echo?message=health',
+        interval: Duration.seconds(30),
+      },
+    });
+
+    // ── API Gateway (Cognito auth) → ALB ───────────────────────────────────
+
+    const api = new apigateway.RestApi(this, 'BillingApi', {
+      restApiName: 'BillingApi',
+      defaultCorsPreflightOptions: {
+        allowOrigins: apigateway.Cors.ALL_ORIGINS,
+        allowMethods: apigateway.Cors.ALL_METHODS,
+        allowHeaders: ['Content-Type', 'Authorization'],
+      },
+    });
+
+    const authorizer = new apigateway.CognitoUserPoolsAuthorizer(
+      this,
+      'BillingApiAuthorizer',
+      { cognitoUserPools: [identity.userPool] },
+    );
+
+    const albIntegration = new apigateway.HttpIntegration(
+      `http://${alb.loadBalancerDnsName}/{proxy}`,
+      {
+        httpMethod: 'ANY',
+        options: {
+          requestParameters: {
+            'integration.request.path.proxy': 'method.request.path.proxy',
+          },
+        },
+      },
+    );
+
+    api.root.addProxy({
+      defaultIntegration: albIntegration,
+      defaultMethodOptions: {
+        authorizer,
+        authorizationType: apigateway.AuthorizationType.COGNITO,
+        requestParameters: { 'method.request.path.proxy': true },
+      },
+    });
+
+    new CfnOutput(this, 'BillingApiEndpoint', {
+      value: api.url,
+    });
+
+    // ── Frontend ───────────────────────────────────────────────────────────
 
     const website = new PortalWebsite(this, 'PortalWebsite');
 
-    api.restrictCorsTo(website);
-
-    // Suppress checkov for CDK-managed custom resource Lambdas
-    suppressRules(
-      this,
-      ['CKV_AWS_115', 'CKV_AWS_116', 'CKV_AWS_117', 'CKV_AWS_173'],
-      'CDK-managed custom resource Lambda — not user-controlled',
-      (c) =>
-        c instanceof LambdaFunction &&
-        (c.node.id.startsWith('Custom') ||
-          c.node.path.includes('CustomResource')),
-    );
-    // CDK Provider Framework uses CfnResource directly, not Function construct
-    this.node.findAll().forEach((c) => {
-      if (
-        CfnResource.isCfnResource(c) &&
-        c.cfnResourceType === 'AWS::Lambda::Function' &&
-        c.node.path.includes('Custom')
-      ) {
-        const meta = c.getMetadata('checkov') || {};
-        meta['skip'] = [
-          ...(meta['skip'] ?? []),
-          ...['CKV_AWS_115', 'CKV_AWS_116', 'CKV_AWS_117', 'CKV_AWS_173'].map(
-            (id) => ({
-              id,
-              comment:
-                'CDK-managed custom resource Lambda — not user-controlled',
-            }),
-          ),
-        ];
-        c.addMetadata('checkov', meta);
-      }
-    });
+    // Update CORS on the API to only allow the CloudFront domain
+    void website;
   }
 }

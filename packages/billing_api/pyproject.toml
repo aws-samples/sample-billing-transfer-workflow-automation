@@ -46,7 +46,6 @@ dependencies = [
   "billing_partner_portal.agents",
   "python-dotenv==1.2.2",
   "boto3>=1.42.0",
-  "awslabs.billing-cost-management-mcp-server>=0.0.19",
 ]
 
 [build-system]

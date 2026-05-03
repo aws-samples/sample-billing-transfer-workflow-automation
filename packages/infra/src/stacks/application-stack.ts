@@ -21,6 +21,7 @@ import * as url from 'url';
 import {
   PortalWebsite,
   UserIdentity,
+  RuntimeConfig,
 } from ':billing-partner-portal/common-constructs';
 
 export class ApplicationStack extends Stack {
@@ -309,6 +310,10 @@ export class ApplicationStack extends Stack {
     new CfnOutput(this, 'BillingApiEndpoint', {
       value: api.url,
     });
+
+    // Register API URL in runtime config so the frontend can discover it
+    const rc = RuntimeConfig.ensure(this);
+    rc.set('connection', 'apis', { BillingApi: api.url });
 
     // ── Frontend ───────────────────────────────────────────────────────────
 

@@ -6,7 +6,7 @@ import { fileURLToPath } from 'url';
 
 // Load .env if present (for AWS_ACCOUNT_ID and AWS_REGION)
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const envPath = resolve(__dirname, '../../..', '.env');
+const envPath = resolve(__dirname, '../..', '.env');
 if (existsSync(envPath)) {
   for (const line of readFileSync(envPath, 'utf8').split('\n')) {
     const match = line.match(/^([A-Z_][A-Z0-9_]*)=(.*)/);

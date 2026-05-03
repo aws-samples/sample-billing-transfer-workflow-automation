@@ -47,7 +47,6 @@ interface CurManagerData {
   billingGroups: BillingGroupOption[];
   defaultBucket: string;
 }
-}
 
 const COLUMN_DEFS = [
   {

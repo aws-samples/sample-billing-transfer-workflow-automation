@@ -185,6 +185,7 @@ export class ApplicationStack extends Stack {
     const image = new ecr_assets.DockerImageAsset(this, 'BillingApiImage', {
       directory: url.fileURLToPath(new URL('../../../..', import.meta.url)),
       file: 'Dockerfile',
+      platform: ecr_assets.Platform.LINUX_AMD64,
     });
 
     const taskDef = new ecs.FargateTaskDefinition(this, 'BillingApiTask', {

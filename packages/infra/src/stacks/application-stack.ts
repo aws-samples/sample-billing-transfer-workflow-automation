@@ -281,7 +281,7 @@ export class ApplicationStack extends Stack {
         ATHENA_RESULTS_BUCKET: athenaResultsBucket.bucketName,
         BEDROCK_GUARDRAIL_ID: guardrail.attrGuardrailId,
         BEDROCK_GUARDRAIL_VERSION: 'DRAFT',
-        BEDROCK_MODEL_ID: 'amazon.nova-pro-v1:0',
+        BEDROCK_MODEL_ID: 'us.anthropic.claude-sonnet-4-20250514-v1:0',
         GLUE_CRAWLER_NAME: 'billing-portal-cur-crawler',
       },
       portMappings: [{ containerPort: 8000 }],

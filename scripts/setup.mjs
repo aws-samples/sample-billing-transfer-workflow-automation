@@ -90,7 +90,7 @@ async function main() {
   // Bedrock model
   const bedrockModel = await ask(
     'Bedrock model ID',
-    existing.BEDROCK_MODEL_ID || 'amazon.nova-pro-v1:0',
+    existing.BEDROCK_MODEL_ID || 'us.anthropic.claude-sonnet-4-20250514-v1:0',
   );
 
   // Athena settings (defaults are fine for most users)

@@ -185,7 +185,7 @@ function PartnerDashboard() {
   const [, setConductorLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const { apiBase, apiFetch } = useApiFetch();
+  const { apiFetch } = useApiFetch();
 
   useEffect(() => {
     let cancelled = false;

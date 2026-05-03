@@ -81,7 +81,12 @@ def _mcp_env():
     if profile:
         env["AWS_PROFILE"] = profile
     # Pass explicit credentials if present (Fargate task role via ECS credential provider)
-    for key in ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI"):
+    for key in (
+        "AWS_ACCESS_KEY_ID",
+        "AWS_SECRET_ACCESS_KEY",
+        "AWS_SESSION_TOKEN",
+        "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI",
+    ):
         val = os.environ.get(key, "")
         if val:
             env[key] = val
@@ -1798,6 +1803,37 @@ ATHENA_DATABASE = os.environ.get("ATHENA_DATABASE", "billing_portal_cur")
 ATHENA_TABLE = os.environ.get("ATHENA_TABLE", "cur_data")
 ATHENA_RESULTS_BUCKET = os.environ.get("ATHENA_RESULTS_BUCKET", "")
 
+_resolved_table: str | None = None
+
+
+def _get_athena_table() -> str:
+    """Return the Athena table name, auto-discovering from Glue if the configured one doesn't exist."""
+    global _resolved_table
+    if _resolved_table:
+        return _resolved_table
+    glue_client = _boto_session().client("glue")
+    # Try the configured table first
+    try:
+        glue_client.get_table(DatabaseName=ATHENA_DATABASE, Name=ATHENA_TABLE)
+        _resolved_table = ATHENA_TABLE
+        return _resolved_table
+    except Exception:
+        pass
+    # Auto-discover: find the first table with parquet data columns
+    try:
+        tables = glue_client.get_tables(DatabaseName=ATHENA_DATABASE)["TableList"]
+        for t in tables:
+            cols = t.get("StorageDescriptor", {}).get("Columns", [])
+            col_names = [c["Name"] for c in cols]
+            if "line_item_usage_account_id" in col_names:
+                _resolved_table = t["Name"]
+                logger.info(f"Auto-discovered Athena table: {_resolved_table}")
+                return _resolved_table
+    except Exception as e:
+        logger.warning(f"Could not auto-discover Athena table: {e}")
+    _resolved_table = ATHENA_TABLE
+    return _resolved_table
+
 
 class CustomerReportEntry(BaseModel):
     billing_period: str
@@ -1870,7 +1906,7 @@ def _detect_cur_schema() -> str:
     Returns 'legacy' or 'cur2'."""
     glue = _boto_session().client("glue")
     try:
-        resp = glue.get_table(DatabaseName=ATHENA_DATABASE, Name=ATHENA_TABLE)
+        resp = glue.get_table(DatabaseName=ATHENA_DATABASE, Name=_get_athena_table())
         parts = [p["Name"] for p in resp["Table"].get("PartitionKeys", [])]
         if "year" in parts and "month" in parts:
             return "legacy"
@@ -1900,7 +1936,7 @@ def _list_customer_reports() -> CustomerReportsData:
             " line_item_usage_account_id as line_item_usage_account_name,"
             " count(*) as cnt"
             " FROM "
-            + ATHENA_TABLE  # nosec B608 - ATHENA_TABLE is a module-level constant
+            + _get_athena_table()  # nosec B608 - table name from Glue catalog
             + " GROUP BY year, month, line_item_usage_account_id"
             " ORDER BY year DESC, month DESC, line_item_usage_account_id"
         )
@@ -1909,7 +1945,7 @@ def _list_customer_reports() -> CustomerReportsData:
             'SELECT "BILLING_PERIOD", line_item_usage_account_id,'
             " line_item_usage_account_name, count(*) as cnt"
             " FROM "
-            + ATHENA_TABLE  # nosec B608 - ATHENA_TABLE is a module-level constant
+            + _get_athena_table()  # nosec B608 - table name from Glue catalog
             + ' GROUP BY "BILLING_PERIOD", line_item_usage_account_id, line_item_usage_account_name'
             ' ORDER BY "BILLING_PERIOD" DESC, line_item_usage_account_id'
         )
@@ -1956,10 +1992,12 @@ def _generate_customer_csv(billing_period: str, account_id: str | None) -> str:
     schema = _get_cur_schema()
     if schema == "legacy":
         params = [billing_period[:4], str(int(billing_period[5:7]))]
-        query = "SELECT * FROM " + ATHENA_TABLE + " WHERE year = cast(? as varchar) AND month = cast(? as varchar)"  # nosec B608 - parameterized query
+        query = (
+            "SELECT * FROM " + _get_athena_table() + " WHERE year = cast(? as varchar) AND month = cast(? as varchar)"
+        )  # nosec B608 - parameterized query
     else:
         params = [billing_period]
-        query = "SELECT * FROM " + ATHENA_TABLE + ' WHERE "BILLING_PERIOD" = cast(? as varchar)'  # nosec B608 - parameterized query
+        query = "SELECT * FROM " + _get_athena_table() + ' WHERE "BILLING_PERIOD" = cast(? as varchar)'  # nosec B608 - parameterized query
     if account_id:
         query += " AND line_item_usage_account_id = cast(? as varchar)"
         params.append(account_id)

@@ -277,7 +277,7 @@ export class ApplicationStack extends Stack {
       environment: {
         AWS_REGION: this.region,
         ATHENA_DATABASE: 'billing_portal_cur',
-        ATHENA_TABLE: process.env.ATHENA_TABLE || 'cur_data',
+        ATHENA_TABLE: 'cur_data',
         ATHENA_RESULTS_BUCKET: athenaResultsBucket.bucketName,
         BEDROCK_GUARDRAIL_ID: guardrail.attrGuardrailId,
         BEDROCK_GUARDRAIL_VERSION: 'DRAFT',

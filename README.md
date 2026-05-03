@@ -129,7 +129,7 @@ uv sync
 #### Step 2: Configure Environment
 
 ```bash
-pnpm setup
+pnpm configure
 ```
 
 The interactive setup prompts for your AWS profile, region, and Bedrock model — auto-detecting values where possible. It generates a `.env` file for local development. The deployed application gets all configuration from CDK.

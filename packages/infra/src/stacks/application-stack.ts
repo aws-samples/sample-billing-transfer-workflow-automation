@@ -205,6 +205,7 @@ export class ApplicationStack extends Stack {
           'bcm-data-exports:*',
           'billing:*',
           'ce:*',
+          'cur:*',
           'budgets:ViewBudget',
           'athena:*',
           'glue:*',

@@ -138,61 +138,75 @@ Edit `.env` with your bill-receiver account details:
 AWS_REGION=us-east-1
 AWS_ACCOUNT_ID=123456789012
 AWS_PROFILE=your-billing-profile
-BEDROCK_MODEL_ID=us.anthropic.claude-sonnet-4-20250514-v1:0
+BEDROCK_MODEL_ID=amazon.nova-pro-v1:0
 ```
 
-The remaining values (`ATHENA_*`, `BEDROCK_GUARDRAIL_*`) are populated automatically after CDK deploy.
+> **Note:** `.env` is only used for local development. The deployed application gets all configuration from CDK (environment variables on the Fargate container).
 
-#### Step 3: Bootstrap CDK (First Time Only)
+#### Step 3: Build
 
 ```bash
-pnpm nx run @billing-partner-portal/infra:bootstrap
+pnpm nx run-many --target build --all
 ```
 
-#### Step 4: Deploy Infrastructure
+#### Step 4: Bootstrap CDK (First Time Only)
 
 ```bash
-pnpm nx run @billing-partner-portal/infra:deploy
+AWS_PROFILE=your-billing-profile pnpm nx run @billing-partner-portal/infra:bootstrap
 ```
 
-This deploys:
-- **Cognito** — User Pool for authentication (self-signup disabled)
-- **API Gateway + Lambda** — FastAPI backend
-- **CloudFront + S3** — React frontend hosting
-- **Bedrock Guardrail** — Content filtering for the billing assistant
-- **S3 buckets** — Athena query results and CUR data storage
-- **Glue database + crawler** — Auto-catalogs CUR Parquet data for Athena queries
-
-The deploy outputs include the CloudFront URL, Cognito User Pool ID, API Gateway endpoint, Athena results bucket name, CUR data bucket name, and Glue crawler name.
-
-#### Step 5: Update `.env` with Deploy Outputs
-
-After deploy, update `.env` with the output values:
+#### Step 5: Deploy Infrastructure
 
 ```bash
-ATHENA_DATABASE=billing_portal_cur
-ATHENA_TABLE=cur_data                    # table name created by the Glue crawler
-ATHENA_RESULTS_BUCKET=billing-portal-athena-results-123456789012-us-east-1
-BEDROCK_GUARDRAIL_ID=abc123def456        # from CDK output
-BEDROCK_GUARDRAIL_VERSION=DRAFT
+AWS_PROFILE=your-billing-profile pnpm nx run @billing-partner-portal/infra:deploy
 ```
+
+If you have existing legacy CUR data in another S3 bucket, include it:
+
+```bash
+LEGACY_CUR_S3_PATH=s3://your-existing-cur-bucket/path/to/parquet/ \
+  AWS_PROFILE=your-billing-profile pnpm nx run @billing-partner-portal/infra:deploy
+```
+
+This deploys all infrastructure with proper IAM roles and permissions:
+
+| Resource | Purpose |
+|----------|---------|
+| **VPC + ECS Fargate** | FastAPI backend container with MCP subprocess support |
+| **Application Load Balancer** | Routes traffic to Fargate |
+| **API Gateway + Cognito** | HTTPS endpoint with user authentication |
+| **CloudFront + S3** | React frontend hosting (SPA) |
+| **Bedrock Guardrail** | Content filtering for the billing assistant |
+| **S3 buckets** | CUR data storage + Athena query results (with BCM Data Exports write policy) |
+| **Glue database + crawler** | Auto-catalogs CUR Parquet data for Athena (with KMS encryption) |
+| **KMS keys** | Encryption for Glue CloudWatch logs and job bookmarks |
+| **IAM roles** | Fargate task role (billing, cost explorer, Athena, Bedrock, S3, Glue), Crawler role (S3 read, Glue, KMS, CloudWatch) |
 
 #### Step 6: Create Users
 
 Users are managed via Cognito (self-signup is disabled for security):
 
-1. Open the [Cognito console](https://console.aws.amazon.com/cognito/v2/idp/user-pools)
-2. Select the `billing-partner-*` User Pool
-3. Create users with temporary passwords
+```bash
+aws cognito-idp admin-create-user \
+  --user-pool-id <UserPoolId from deploy output> \
+  --username admin \
+  --temporary-password 'TempPass123!' \
+  --user-attributes Name=email,Value=your@email.com Name=email_verified,Value=true
+```
 
-#### Step 7: Run the Glue Crawler (After First CUR Export)
+Then sign in at the CloudFront URL from the deploy output and set a permanent password.
 
-Once you've created CUR exports via the portal's CUR Manager page (`/cur-manager`), run the Glue crawler to catalog the data:
+#### Step 7: Create CUR Exports and Run Crawler
 
-1. Open the [Glue console](https://console.aws.amazon.com/glue/home#/v2/data-catalog/crawlers)
-2. Select `billing-portal-cur-crawler`
-3. Click **Run** — this creates the Athena table from the CUR Parquet schema
-4. Note the table name it creates and update `ATHENA_TABLE` in `.env` if different from `cur_data`
+All done from the portal UI — no console or CLI needed:
+
+1. Open the portal → **CUR Export Manager** (`/cur-manager`)
+2. Click **"Create all missing exports"** — creates CUR 2.0 exports for each billing group
+3. Wait for data to arrive in S3 (typically a few hours for the first delivery)
+4. Click **"Run crawler"** — catalogs the data so Athena can query it
+5. **Customer Reports** (`/customer-reports`) will show per-customer billing data
+
+> The Athena table name is auto-discovered from the Glue catalog — no manual configuration needed.
 
 ### Local Development
 
@@ -200,7 +214,7 @@ Run the application locally against your AWS account. Requires AWS CLI credentia
 
 #### Additional Prerequisites
 
-- [Docker](https://www.docker.com/) — required for bundling Lambda functions during local CDK builds
+- [Docker](https://www.docker.com/) — required for CDK deployment (builds the Fargate container image)
 
 #### Start the Application
 

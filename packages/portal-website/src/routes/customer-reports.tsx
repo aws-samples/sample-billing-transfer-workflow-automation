@@ -1,3 +1,4 @@
+import { useApiFetch } from '../hooks/useApiFetch';
 import { useEffect, useState, useCallback } from 'react';
 import {
   ContentLayout,
@@ -25,8 +26,7 @@ interface ReportEntry {
 }
 
 function CustomerReportsPage() {
-  const apiBase =
-    import.meta.env.MODE === 'serve-local' ? 'http://localhost:8000' : '';
+  const { apiBase, apiFetch } = useApiFetch();
 
   const [reports, setReports] = useState<ReportEntry[]>([]);
   const [periods, setPeriods] = useState<string[]>([]);
@@ -39,7 +39,7 @@ function CustomerReportsPage() {
   const fetchData = useCallback(async () => {
     setLoading(true);
     try {
-      const resp = await fetch(`${apiBase}/customer-reports`);
+      const resp = await apiFetch(`/customer-reports`);
       const raw = await resp.json();
       setReports(
         (raw.reports || []).map((r: any) => ({

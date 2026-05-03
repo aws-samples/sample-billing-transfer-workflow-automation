@@ -1,3 +1,4 @@
+import { useApiFetch } from '../hooks/useApiFetch';
 import { useEffect, useState } from 'react';
 import {
   ContentLayout,
@@ -184,8 +185,7 @@ function PartnerDashboard() {
   const [, setConductorLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const apiBase =
-    import.meta.env.MODE === 'serve-local' ? 'http://localhost:8000' : '';
+  const { apiBase, apiFetch } = useApiFetch();
 
   useEffect(() => {
     let cancelled = false;
@@ -202,7 +202,7 @@ function PartnerDashboard() {
         if (!cancelled) setLoading(false);
       });
 
-    fetch(`${apiBase}/transfer-dashboard`)
+    apiFetch(`/transfer-dashboard`)
       .then((r) => r.json())
       .then((json) => {
         if (!cancelled) {
@@ -233,7 +233,7 @@ function PartnerDashboard() {
         if (!cancelled) setTransferLoading(false);
       });
 
-    fetch(`${apiBase}/billing-conductor`)
+    apiFetch(`/billing-conductor`)
       .then((r) => r.json())
       .then((json) => {
         if (!cancelled) {
@@ -266,7 +266,7 @@ function PartnerDashboard() {
       });
 
     // Fetch FinOps data
-    fetch(`${apiBase}/finops`)
+    apiFetch(`/finops`)
       .then((r) => r.json())
       .then((json) => {
         if (!cancelled) {
@@ -302,7 +302,7 @@ function PartnerDashboard() {
       });
 
     // Fetch credit tracker data
-    fetch(`${apiBase}/credit-tracker${creditDemo ? '?demo=true' : ''}`)
+    apiFetch(`/credit-tracker${creditDemo ? '?demo=true' : ''}`)
       .then((r) => r.json())
       .then((json) => {
         if (!cancelled) {

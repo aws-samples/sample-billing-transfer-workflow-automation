@@ -1,3 +1,4 @@
+import { useApiFetch } from '../hooks/useApiFetch';
 import { useEffect, useState, useCallback } from 'react';
 import {
   ContentLayout,
@@ -101,8 +102,7 @@ const COLUMN_DEFS = [
 ];
 
 function CurManagerPage() {
-  const apiBase =
-    import.meta.env.MODE === 'serve-local' ? 'http://localhost:8000' : '';
+  const { apiBase, apiFetch } = useApiFetch();
 
   const [data, setData] = useState<CurManagerData | null>(null);
   const [loading, setLoading] = useState(true);
@@ -152,7 +152,7 @@ function CurManagerPage() {
   const fetchData = useCallback(async () => {
     setLoading(true);
     try {
-      const resp = await fetch(`${apiBase}/cur-manager`);
+      const resp = await apiFetch(`/cur-manager`);
       const raw = await resp.json();
       setData({
         exports: (raw.exports || []).map((e: any) => ({
@@ -188,7 +188,7 @@ function CurManagerPage() {
     if (!selectedBg) return;
     setCreating(true);
     try {
-      const resp = await fetch(`${apiBase}/cur-manager/create`, {
+      const resp = await apiFetch(`/cur-manager/create`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -220,7 +220,7 @@ function CurManagerPage() {
     for (const exp of selectedExports) {
       if (!exp.exportArn) continue;
       try {
-        const resp = await fetch(`${apiBase}/cur-manager/delete`, {
+        const resp = await apiFetch(`/cur-manager/delete`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ export_arn: exp.exportArn }),
@@ -240,7 +240,7 @@ function CurManagerPage() {
   const handleBulkCreate = async () => {
     setBulkCreating(true);
     try {
-      const resp = await fetch(`${apiBase}/cur-manager/create-all-missing`, {
+      const resp = await apiFetch(`/cur-manager/create-all-missing`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -261,7 +261,7 @@ function CurManagerPage() {
   const handleRunCrawler = async () => {
     setCrawlerLoading(true);
     try {
-      const resp = await fetch(`${apiBase}/cur-manager/run-crawler`, {
+      const resp = await apiFetch(`/cur-manager/run-crawler`, {
         method: 'POST',
       });
       const result = await resp.json();

@@ -1,3 +1,4 @@
+import { useApiFetch } from '../hooks/useApiFetch';
 import { useEffect, useState, useCallback } from 'react';
 import {
   ContentLayout,
@@ -60,8 +61,7 @@ interface EditableCli {
 }
 
 function GapAnalysisPage() {
-  const apiBase =
-    import.meta.env.MODE === 'serve-local' ? 'http://localhost:8000' : '';
+  const { apiBase, apiFetch } = useApiFetch();
 
   const [data, setData] = useState<{
     billingGroups: BillingGroupGap[];
@@ -174,7 +174,7 @@ function GapAnalysisPage() {
     if (editableClis.length === 0) return;
     setApplying(true);
     try {
-      const resp = await fetch(`${apiBase}/gap-analysis/apply`, {
+      const resp = await apiFetch(`/gap-analysis/apply`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -390,7 +390,7 @@ function GapAnalysisPage() {
                   onClick={async () => {
                     setApplyingCommission(true);
                     try {
-                      const resp = await fetch(`${apiBase}/commission/apply`, {
+                      const resp = await apiFetch(`/commission/apply`, {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify(

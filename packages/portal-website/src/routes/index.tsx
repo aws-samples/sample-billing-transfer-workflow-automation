@@ -1,3 +1,4 @@
+import { useApiFetch } from '../hooks/useApiFetch';
 import { useEffect, useState } from 'react';
 import {
   ContentLayout,
@@ -78,8 +79,7 @@ function HomePage() {
   const [showAllRows, setShowAllRows] = useState(false);
   const PAGE_SIZE = 10;
 
-  const apiBase =
-    import.meta.env.MODE === 'serve-local' ? 'http://localhost:8000' : '';
+  const { apiBase, apiFetch } = useApiFetch();
 
   useEffect(() => {
     let cancelled = false;
@@ -95,7 +95,7 @@ function HomePage() {
         if (!cancelled) setLoading(false);
       });
 
-    fetch(`${apiBase}/transfer-dashboard`)
+    apiFetch(`/transfer-dashboard`)
       .then((r) => r.json())
       .then((json) => {
         if (!cancelled) {

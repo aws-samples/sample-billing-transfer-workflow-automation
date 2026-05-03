@@ -87,8 +87,8 @@ function GapAnalysisPage() {
   const fetchData = useCallback(async () => {
     setLoading(true);
     try {
-      const resp = await fetch(
-        `${apiBase}/gap-analysis${demoMode ? '?demo=true' : ''}`,
+      const resp = await apiFetch(
+        `/gap-analysis${demoMode ? '?demo=true' : ''}`,
       );
       const raw = await resp.json();
       setData({

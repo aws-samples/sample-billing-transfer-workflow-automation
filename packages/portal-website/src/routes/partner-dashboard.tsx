@@ -893,8 +893,8 @@ function PartnerDashboard() {
                     if (!creditFormItem) return;
                     setCreditFixing(true);
                     try {
-                      const resp = await fetch(
-                        `${apiBase}/gap-analysis/apply`,
+                      const resp = await apiFetch(
+                        `/gap-analysis/apply`,
                         {
                           method: 'POST',
                           headers: { 'Content-Type': 'application/json' },
@@ -926,8 +926,8 @@ function PartnerDashboard() {
                       ]);
                       setCreditFormVisible(false);
                       // Refresh
-                      const r2 = await fetch(
-                        `${apiBase}/credit-tracker${creditDemo ? '?demo=true' : ''}`,
+                      const r2 = await apiFetch(
+                        `/credit-tracker${creditDemo ? '?demo=true' : ''}`,
                       );
                       const json = await r2.json();
                       setCreditTracker({

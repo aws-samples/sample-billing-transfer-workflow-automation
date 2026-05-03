@@ -95,11 +95,28 @@ async function main() {
 
   // Athena settings (defaults are fine for most users)
   console.log('\nAthena settings (press Enter to accept defaults):');
-  const athenaDb = await ask('Athena database name', existing.ATHENA_DATABASE || 'billing_portal_cur');
+  const athenaDb = await ask('Athena/Glue database name', existing.ATHENA_DATABASE || 'billing_portal_cur');
   const athenaTable = await ask('Athena table name', existing.ATHENA_TABLE || 'cur_data');
   const athenaResultsBucket = await ask(
     'Athena results S3 bucket',
     existing.ATHENA_RESULTS_BUCKET || `billing-portal-athena-results-${awsAccountId}-${awsRegion}`,
+  );
+
+  // S3 / Glue settings
+  console.log('\nS3 and Glue settings (press Enter to accept defaults):');
+  const curBucketName = await ask(
+    'CUR data S3 bucket name',
+    existing.CUR_BUCKET_NAME || `billing-portal-cur-data-${awsAccountId}-${awsRegion}`,
+  );
+  const crawlerName = await ask(
+    'Glue crawler name',
+    existing.GLUE_CRAWLER_NAME || 'billing-portal-cur-crawler',
+  );
+
+  // Legacy CUR (optional)
+  const legacyCurPath = await ask(
+    'Legacy CUR S3 path (optional, press Enter to skip)',
+    existing.LEGACY_CUR_S3_PATH || '',
   );
 
   // MCP settings
@@ -117,6 +134,11 @@ AWS_PROFILE=${awsProfile}
 ATHENA_DATABASE=${athenaDb}
 ATHENA_TABLE=${athenaTable}
 ATHENA_RESULTS_BUCKET=${athenaResultsBucket}
+
+# S3 / Glue
+CUR_BUCKET_NAME=${curBucketName}
+GLUE_CRAWLER_NAME=${crawlerName}
+${legacyCurPath ? `LEGACY_CUR_S3_PATH=${legacyCurPath}` : '# LEGACY_CUR_S3_PATH='}
 
 # Bedrock Model
 BEDROCK_MODEL_ID=${bedrockModel}

@@ -1363,6 +1363,7 @@ class CurManagerData(BaseModel):
     billing_groups_without_cur: list[str]
     billing_groups: list[BillingGroupOption]
     billing_views: list[BillingViewInfo]
+    default_bucket: str = ""
 
 
 class CreateCurExportInput(BaseModel):
@@ -1523,6 +1524,7 @@ def _fetch_cur_manager() -> CurManagerData:
         billing_groups_without_cur=missing,
         billing_groups=bg_options,
         billing_views=billing_views,
+        default_bucket=os.environ.get("CUR_BUCKET_NAME", ""),
     )
 
 

@@ -30,10 +30,29 @@ export class ApplicationStack extends Stack {
 
     const identity = new UserIdentity(this, 'Identity');
 
+    // ── Configuration from environment (set by `pnpm setup`) ───────────────
+    const curBucketName =
+      process.env.CUR_BUCKET_NAME ||
+      `billing-portal-cur-data-${this.account}-${this.region}`;
+    const athenaResultsBucketName =
+      process.env.ATHENA_RESULTS_BUCKET ||
+      `billing-portal-athena-results-${this.account}-${this.region}`;
+    const glueDatabaseName =
+      process.env.ATHENA_DATABASE || 'billing_portal_cur';
+    const crawlerName =
+      process.env.GLUE_CRAWLER_NAME || 'billing-portal-cur-crawler';
+    const bedrockModelId =
+      process.env.BEDROCK_MODEL_ID ||
+      'us.anthropic.claude-sonnet-4-20250514-v1:0';
+    const legacyCurPath =
+      this.node.tryGetContext('legacyCurS3Path') ||
+      process.env.LEGACY_CUR_S3_PATH ||
+      '';
+
     // ── Athena / Glue / S3 for Customer Reports ────────────────────────────
 
     const athenaResultsBucket = new s3.Bucket(this, 'AthenaResultsBucket', {
-      bucketName: `billing-portal-athena-results-${this.account}-${this.region}`,
+      bucketName: athenaResultsBucketName,
       removalPolicy: RemovalPolicy.RETAIN,
       enforceSSL: true,
       versioned: true,
@@ -44,7 +63,7 @@ export class ApplicationStack extends Stack {
     });
 
     const curBucket = new s3.Bucket(this, 'CurDataBucket', {
-      bucketName: `billing-portal-cur-data-${this.account}-${this.region}`,
+      bucketName: curBucketName,
       removalPolicy: RemovalPolicy.RETAIN,
       enforceSSL: true,
       versioned: true,
@@ -70,7 +89,7 @@ export class ApplicationStack extends Stack {
     const glueDatabase = new glue.CfnDatabase(this, 'CurDatabase', {
       catalogId: this.account,
       databaseInput: {
-        name: 'billing_portal_cur',
+        name: glueDatabaseName,
         description: 'Glue database for CUR 2.0 Parquet data',
       },
     });
@@ -91,15 +110,28 @@ export class ApplicationStack extends Stack {
     });
     glueKey.addToResourcePolicy(
       new iam.PolicyStatement({
-        actions: ['kms:Encrypt', 'kms:Decrypt', 'kms:ReEncrypt*', 'kms:GenerateDataKey*', 'kms:DescribeKey'],
-        principals: [new iam.ServicePrincipal(`logs.${this.region}.amazonaws.com`)],
+        actions: [
+          'kms:Encrypt',
+          'kms:Decrypt',
+          'kms:ReEncrypt*',
+          'kms:GenerateDataKey*',
+          'kms:DescribeKey',
+        ],
+        principals: [
+          new iam.ServicePrincipal(`logs.${this.region}.amazonaws.com`),
+        ],
         resources: ['*'],
       }),
     );
     glueKey.grantEncryptDecrypt(crawlerRole);
     crawlerRole.addToPrincipalPolicy(
       new iam.PolicyStatement({
-        actions: ['logs:AssociateKmsKey', 'logs:CreateLogGroup', 'logs:CreateLogStream', 'logs:PutLogEvents'],
+        actions: [
+          'logs:AssociateKmsKey',
+          'logs:CreateLogGroup',
+          'logs:CreateLogStream',
+          'logs:PutLogEvents',
+        ],
         resources: ['*'],
       }),
     );
@@ -108,7 +140,7 @@ export class ApplicationStack extends Stack {
       this,
       'CurCrawlerSecurityConfig',
       {
-        name: 'billing-portal-crawler-security-config',
+        name: `${crawlerName}-security-config`,
         encryptionConfiguration: {
           s3Encryptions: [{ s3EncryptionMode: 'SSE-S3' }],
           cloudWatchEncryption: {
@@ -123,11 +155,6 @@ export class ApplicationStack extends Stack {
       },
     );
 
-    // Build crawler targets: always include the new CUR 2.0 bucket,
-    // plus an optional legacy CUR bucket if configured via context or env
-    const legacyCurPath = this.node.tryGetContext('legacyCurS3Path')
-      || process.env.LEGACY_CUR_S3_PATH
-      || '';
     const s3Targets: glue.CfnCrawler.S3TargetProperty[] = [
       { path: `s3://${curBucket.bucketName}/` },
     ];
@@ -146,9 +173,9 @@ export class ApplicationStack extends Stack {
     }
 
     const crawler = new glue.CfnCrawler(this, 'CurCrawler', {
-      name: 'billing-portal-cur-crawler',
+      name: crawlerName,
       role: crawlerRole.roleArn,
-      databaseName: 'billing_portal_cur',
+      databaseName: glueDatabaseName,
       crawlerSecurityConfiguration: glueSecurityConfig.ref,
       targets: { s3Targets },
       schemaChangePolicy: {
@@ -162,8 +189,8 @@ export class ApplicationStack extends Stack {
       value: athenaResultsBucket.bucketName,
     });
     new CfnOutput(this, 'CurDataBucketName', { value: curBucket.bucketName });
-    new CfnOutput(this, 'GlueDatabaseName', { value: 'billing_portal_cur' });
-    new CfnOutput(this, 'GlueCrawlerName', { value: crawler.ref });
+    new CfnOutput(this, 'GlueDatabaseName', { value: glueDatabaseName });
+    new CfnOutput(this, 'GlueCrawlerName', { value: crawlerName });
 
     // ── Bedrock Guardrail ──────────────────────────────────────────────────
 
@@ -276,13 +303,14 @@ export class ApplicationStack extends Stack {
       }),
       environment: {
         AWS_REGION: this.region,
-        ATHENA_DATABASE: 'billing_portal_cur',
+        ATHENA_DATABASE: glueDatabaseName,
         ATHENA_TABLE: 'cur_data',
         ATHENA_RESULTS_BUCKET: athenaResultsBucket.bucketName,
         BEDROCK_GUARDRAIL_ID: guardrail.attrGuardrailId,
         BEDROCK_GUARDRAIL_VERSION: 'DRAFT',
-        BEDROCK_MODEL_ID: 'us.anthropic.claude-sonnet-4-20250514-v1:0',
-        GLUE_CRAWLER_NAME: 'billing-portal-cur-crawler',
+        BEDROCK_MODEL_ID: bedrockModelId,
+        GLUE_CRAWLER_NAME: crawlerName,
+        CUR_BUCKET_NAME: curBucket.bucketName,
       },
       portMappings: [{ containerPort: 8000 }],
       healthCheck: {

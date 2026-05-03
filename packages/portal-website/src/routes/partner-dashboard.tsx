@@ -893,27 +893,23 @@ function PartnerDashboard() {
                     if (!creditFormItem) return;
                     setCreditFixing(true);
                     try {
-                      const resp = await apiFetch(
-                        `/gap-analysis/apply`,
-                        {
-                          method: 'POST',
-                          headers: { 'Content-Type': 'application/json' },
-                          body: JSON.stringify({
-                            clis: [
-                              {
-                                name: creditFormName,
-                                description: creditFormDesc,
-                                billing_group_arn:
-                                  creditFormItem.billingGroupArn,
-                                charge_type: 'CREDIT',
-                                flat_amount: -Math.abs(
-                                  parseFloat(creditFormAmount),
-                                ),
-                              },
-                            ],
-                          }),
-                        },
-                      );
+                      const resp = await apiFetch(`/gap-analysis/apply`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                          clis: [
+                            {
+                              name: creditFormName,
+                              description: creditFormDesc,
+                              billing_group_arn: creditFormItem.billingGroupArn,
+                              charge_type: 'CREDIT',
+                              flat_amount: -Math.abs(
+                                parseFloat(creditFormAmount),
+                              ),
+                            },
+                          ],
+                        }),
+                      });
                       const result = await resp.json();
                       setCreditFlash([
                         {

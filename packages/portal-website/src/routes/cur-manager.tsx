@@ -45,6 +45,8 @@ interface CurManagerData {
   exports: CurExportInfo[];
   billingGroupsWithoutCur: string[];
   billingGroups: BillingGroupOption[];
+  defaultBucket: string;
+}
 }
 
 const COLUMN_DEFS = [
@@ -126,9 +128,7 @@ function CurManagerPage() {
   ]);
 
   const [selectedBg, setSelectedBg] = useState<any>(null);
-  const [newBucket, setNewBucket] = useState(
-    'billing-portal-cur-data-784103257330-us-east-1',
-  );
+  const [newBucket, setNewBucket] = useState('');
   const [newFormat, setNewFormat] = useState({
     label: 'Parquet (recommended)',
     value: 'PARQUET',
@@ -172,7 +172,11 @@ function CurManagerPage() {
           arn: bg.arn,
           primaryAccountId: bg.primary_account_id,
         })),
+        defaultBucket: raw.default_bucket || '',
       });
+      if (raw.default_bucket && !newBucket) {
+        setNewBucket(raw.default_bucket);
+      }
     } catch (e) {
       console.error(e);
     } finally {
@@ -244,7 +248,7 @@ function CurManagerPage() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          s3_bucket: 'billing-portal-cur-data-784103257330-us-east-1',
+          s3_bucket: data?.defaultBucket || newBucket,
           format: 'PARQUET',
         }),
       });

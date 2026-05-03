@@ -42,6 +42,7 @@ runtime-config.json
 # Environment
 .env
 .kiro/
+cdk.context.json
 
 # Internal docs (not for partners)
 SECURITY.md

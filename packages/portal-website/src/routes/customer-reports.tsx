@@ -81,7 +81,9 @@ function CustomerReportsPage() {
     const params = new URLSearchParams({ billing_period: billingPeriod });
     if (accountId) params.set('account_id', accountId);
     try {
-      const resp = await apiFetch(`/customer-reports/download?${params.toString()}`);
+      const resp = await apiFetch(
+        `/customer-reports/download?${params.toString()}`,
+      );
       if (!resp.ok) throw new Error(`Download failed: ${resp.status}`);
       const blob = await resp.blob();
       const url = URL.createObjectURL(blob);

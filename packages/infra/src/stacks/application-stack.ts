@@ -90,6 +90,12 @@ export class ApplicationStack extends Stack {
       description: 'KMS key for Glue crawler encryption',
     });
     glueKey.grantEncryptDecrypt(crawlerRole);
+    crawlerRole.addToPrincipalPolicy(
+      new iam.PolicyStatement({
+        actions: ['logs:AssociateKmsKey', 'logs:CreateLogGroup', 'logs:CreateLogStream', 'logs:PutLogEvents'],
+        resources: ['*'],
+      }),
+    );
 
     const glueSecurityConfig = new glue.CfnSecurityConfiguration(
       this,

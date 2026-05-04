@@ -1601,7 +1601,7 @@ def _create_cur_export(input: CreateCurExportInput) -> CreateCurExportResult:
         resp = billing_client.list_billing_views()
         views = resp.get("BillingViews", resp.get("billingViews", []))
         view_type = "BILLING_TRANSFER_SHOWBACK" if input.billing_view == "SHOWBACK" else "BILLING_TRANSFER"
-        # Extract account ID from billing group name (e.g., bg-321023117679 → 321023117679)
+        # Extract account ID from billing group name (e.g., bg-XXXXXXXXXXXX → XXXXXXXXXXXX)
         bg_account = input.billing_group_name.replace("bg-", "")
         for v in views:
             vtype = v.get("billingViewType", v.get("BillingViewType", ""))

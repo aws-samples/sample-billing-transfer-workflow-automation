@@ -428,7 +428,9 @@ export class ApplicationStack extends Stack {
     const api = new apigateway.RestApi(this, 'BillingApi', {
       restApiName: 'BillingApi',
       deployOptions: {
-        accessLogDestination: new apigateway.LogGroupLogDestination(apiLogGroup),
+        accessLogDestination: new apigateway.LogGroupLogDestination(
+          apiLogGroup,
+        ),
         accessLogFormat: apigateway.AccessLogFormat.jsonWithStandardFields(),
         loggingLevel: apigateway.MethodLoggingLevel.INFO,
         tracingEnabled: true,

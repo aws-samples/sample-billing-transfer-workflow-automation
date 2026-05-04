@@ -425,6 +425,19 @@ export class ApplicationStack extends Stack {
       encryptionKey: glueKey,
     });
 
+    // Account-level setting: API Gateway needs a role to write CloudWatch Logs
+    const apigwLogsRole = new iam.Role(this, 'ApiGatewayCloudWatchRole', {
+      assumedBy: new iam.ServicePrincipal('apigateway.amazonaws.com'),
+      managedPolicies: [
+        iam.ManagedPolicy.fromAwsManagedPolicyName(
+          'service-role/AmazonAPIGatewayPushToCloudWatchLogs',
+        ),
+      ],
+    });
+    new apigateway.CfnAccount(this, 'ApiGatewayAccount', {
+      cloudWatchRoleArn: apigwLogsRole.roleArn,
+    });
+
     const api = new apigateway.RestApi(this, 'BillingApi', {
       restApiName: 'BillingApi',
       deployOptions: {

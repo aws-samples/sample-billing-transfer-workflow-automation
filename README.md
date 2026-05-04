@@ -75,6 +75,7 @@ The backend uses the [AWS Billing & Cost Management MCP Server](https://awslabs.
 | **[MCP Protocol](https://modelcontextprotocol.io/)** | Model Context Protocol — connects the AI agents to AWS Billing & Cost Management APIs via stdio subprocess |
 | **[Checkov](https://www.checkov.io/)** | Static analysis security scanner — validates CDK-generated CloudFormation against 1000+ security policies |
 | **[Ruff](https://docs.astral.sh/ruff/)** | Fast Python linter and formatter — enforces code quality and security rules (including bandit checks) |
+| **[Lambda Web Adapter](https://github.com/awslabs/aws-lambda-web-adapter)** | Enables running standard web frameworks (FastAPI) on AWS Lambda or ECS without code changes — used in the Fargate container |
 
 ## Features
 

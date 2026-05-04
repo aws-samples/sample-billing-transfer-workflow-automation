@@ -403,7 +403,7 @@ export class ApplicationStack extends Stack {
 
     const alb = new elbv2.ApplicationLoadBalancer(this, 'BillingApiAlb', {
       vpc,
-      internetFacing: false,
+      internetFacing: true,
       dropInvalidHeaderFields: true,
     });
     alb.logAccessLogs(albLogsBucket, 'alb-logs');

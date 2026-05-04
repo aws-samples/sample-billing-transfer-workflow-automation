@@ -57,6 +57,25 @@ The backend uses the [AWS Billing & Cost Management MCP Server](https://awslabs.
 | Infrastructure | AWS CDK (TypeScript), Nx 22 monorepo, pnpm |
 | AWS Services | Billing Conductor, Cost Explorer, BCM Data Exports, Athena, S3, Glue, Cognito |
 
+## Tools & Frameworks
+
+| Tool | Purpose |
+|------|---------|
+| **[Cloudscape Design System](https://cloudscape.design/)** | AWS open-source React UI components — consistent look and feel with the AWS Console |
+| **[TanStack Router](https://tanstack.com/router)** | Type-safe file-based routing for the React SPA |
+| **[TanStack Query](https://tanstack.com/query)** | Server state management — caching, refetching, and synchronization of API data |
+| **[pnpm](https://pnpm.io/)** | Fast, disk-efficient Node.js package manager — used for all frontend and CDK dependencies |
+| **[Nx](https://nx.dev/)** | Monorepo build orchestrator — manages build order, caching, and task dependencies across packages |
+| **[@aws/nx-plugin](https://awslabs.github.io/nx-plugin-for-aws/)** | AWS-specific Nx generators and executors — scaffolds CDK, FastAPI, and React projects with best practices |
+| **[@nxlv/python](https://www.npmjs.com/package/@nxlv/python)** | Nx plugin for Python projects — integrates UV, ruff, pytest into the Nx build pipeline |
+| **[UV](https://docs.astral.sh/uv/)** | Fast Python package manager — manages virtual environments and dependencies for the backend |
+| **[AWS CDK](https://aws.amazon.com/cdk/)** | Infrastructure as Code — defines all AWS resources (Fargate, API Gateway, Cognito, S3, Glue) in TypeScript |
+| **[AppConfig (RuntimeConfig)](https://docs.aws.amazon.com/appconfig/)** | Delivers runtime configuration (API URLs, Cognito settings) to the frontend without rebuilding |
+| **[Strands Agents](https://strandsagents.com/)** | AI agent framework — orchestrates the billing assistant's multi-agent chat system on Amazon Bedrock |
+| **[MCP Protocol](https://modelcontextprotocol.io/)** | Model Context Protocol — connects the AI agents to AWS Billing & Cost Management APIs via stdio subprocess |
+| **[Checkov](https://www.checkov.io/)** | Static analysis security scanner — validates CDK-generated CloudFormation against 1000+ security policies |
+| **[Ruff](https://docs.astral.sh/ruff/)** | Fast Python linter and formatter — enforces code quality and security rules (including bandit checks) |
+
 ## Features
 
 ### Dashboard (`/`)

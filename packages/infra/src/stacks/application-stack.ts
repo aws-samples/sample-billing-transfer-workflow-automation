@@ -272,29 +272,84 @@ export class ApplicationStack extends Stack {
       memoryLimitMiB: 1024,
     });
 
-    // Grant the task role broad billing + Bedrock permissions
+    // Grant the task role scoped billing + Bedrock permissions
     taskDef.taskRole.addManagedPolicy(
       iam.ManagedPolicy.fromAwsManagedPolicyName('ReadOnlyAccess'),
     );
+    // Billing APIs — do not support resource-level permissions, require *
     taskDef.taskRole.addToPrincipalPolicy(
       new iam.PolicyStatement({
+        sid: 'BillingAPIs',
         actions: [
-          'billingconductor:*',
-          'bcm-data-exports:*',
-          'billing:*',
-          'ce:*',
-          'cur:*',
+          'billingconductor:List*',
+          'billingconductor:Get*',
+          'billingconductor:CreateCustomLineItem',
+          'billingconductor:UpdateCustomLineItem',
+          'bcm-data-exports:CreateExport',
+          'bcm-data-exports:DeleteExport',
+          'bcm-data-exports:GetExport',
+          'bcm-data-exports:ListExports',
+          'bcm-data-exports:UpdateExport',
+          'billing:ListBillingViews',
+          'ce:Get*',
+          'ce:Describe*',
+          'ce:List*',
+          'cur:DescribeReportDefinitions',
+          'cur:PutReportDefinition',
           'budgets:ViewBudget',
-          'athena:*',
-          'glue:*',
+        ],
+        resources: ['*'],
+      }),
+    );
+    // Athena/Glue — scoped to the billing portal database
+    taskDef.taskRole.addToPrincipalPolicy(
+      new iam.PolicyStatement({
+        sid: 'AthenaGlue',
+        actions: [
+          'athena:StartQueryExecution',
+          'athena:GetQueryExecution',
+          'athena:GetQueryResults',
+          'glue:GetDatabase',
+          'glue:GetTable',
+          'glue:GetTables',
+          'glue:StartCrawler',
+          'glue:GetCrawler',
+        ],
+        resources: [
+          `arn:aws:athena:${this.region}:${this.account}:workgroup/*`,
+          `arn:aws:glue:${this.region}:${this.account}:catalog`,
+          `arn:aws:glue:${this.region}:${this.account}:database/${glueDatabaseName}`,
+          `arn:aws:glue:${this.region}:${this.account}:table/${glueDatabaseName}/*`,
+          `arn:aws:glue:${this.region}:${this.account}:crawler/${crawlerName}`,
+        ],
+      }),
+    );
+    // S3 — scoped to the CUR and Athena buckets
+    taskDef.taskRole.addToPrincipalPolicy(
+      new iam.PolicyStatement({
+        sid: 'S3Access',
+        actions: ['s3:GetObject', 's3:PutObject', 's3:ListBucket'],
+        resources: [
+          curBucket.bucketArn,
+          `${curBucket.bucketArn}/*`,
+          athenaResultsBucket.bucketArn,
+          `${athenaResultsBucket.bucketArn}/*`,
+        ],
+      }),
+    );
+    // Bedrock — scoped to the region
+    taskDef.taskRole.addToPrincipalPolicy(
+      new iam.PolicyStatement({
+        sid: 'Bedrock',
+        actions: [
           'bedrock:InvokeModel',
           'bedrock:InvokeModelWithResponseStream',
           'bedrock:ApplyGuardrail',
-          's3:GetObject',
-          's3:PutObject',
-          's3:ListBucket',
         ],
-        resources: ['*'],
+        resources: [
+          `arn:aws:bedrock:${this.region}::foundation-model/*`,
+          `arn:aws:bedrock:${this.region}:${this.account}:guardrail/*`,
+        ],
       }),
     );
 
@@ -423,9 +478,10 @@ export class ApplicationStack extends Stack {
 
     // ── Frontend ───────────────────────────────────────────────────────────
 
-    const website = new PortalWebsite(this, 'PortalWebsite');
+    new PortalWebsite(this, 'PortalWebsite');
 
-    // Update CORS on the API to only allow the CloudFront domain
-    void website;
+    // CORS is configured as ALL_ORIGINS in the API Gateway preflight because
+    // the CloudFront domain is not known until after deployment. The actual
+    // security is enforced by the Cognito authorizer on all non-OPTIONS methods.
   }
 }

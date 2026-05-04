@@ -131,8 +131,17 @@ Natural language queries against real billing data. Floating chat widget on ever
 - [Node.js >= 20](https://nodejs.org/en/download) (we recommend [NVM](https://github.com/nvm-sh/nvm))
 - [pnpm >= 9](https://pnpm.io/installation#using-npm)
 - [Python >= 3.12](https://www.python.org/downloads/) and [UV](https://docs.astral.sh/uv/getting-started/installation/)
+- [Docker](https://www.docker.com/) — required for building the Fargate container image during CDK deploy
 - [AWS CLI v2](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html) configured with credentials for your **bill-receiver account**
 - [Amazon Bedrock model access](https://console.aws.amazon.com/bedrock/home#/modelaccess) — enable Claude Sonnet or Nova Pro in your deployment region
+
+#### AWS Permissions
+
+CDK deployment requires **Administrator access** (or PowerUserAccess + IAM full access) on the bill-receiver account. This is needed to create VPC, ECS Fargate, API Gateway, Cognito, S3, Glue, KMS, CloudFront, WAF, IAM roles, and CloudWatch resources. This is standard for CDK-based deployments — the CDK bootstrap process itself requires Admin.
+
+After deployment, the application uses least-privilege IAM roles created by CDK:
+- **Fargate task role** — read-only billing APIs + Athena/Glue/S3/Bedrock write access
+- **Glue crawler role** — S3 read + Glue service + KMS encryption
 
 > **Note:** You only need credentials for your bill-receiver (distributor) account. No downstream customer account IDs or permissions are needed — the portal discovers all billing groups and member accounts automatically via the Billing Conductor API.
 

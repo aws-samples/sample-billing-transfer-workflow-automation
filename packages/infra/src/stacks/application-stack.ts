@@ -435,6 +435,8 @@ export class ApplicationStack extends Stack {
         loggingLevel: apigateway.MethodLoggingLevel.INFO,
         tracingEnabled: true,
         cachingEnabled: false,
+        throttlingBurstLimit: 50,
+        throttlingRateLimit: 100,
       },
       defaultCorsPreflightOptions: {
         allowOrigins: apigateway.Cors.ALL_ORIGINS,

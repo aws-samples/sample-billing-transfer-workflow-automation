@@ -317,7 +317,19 @@ pnpm nx run billing_partner_portal.billing_api:serve
 
 ## Documentation
 
-- [Project Status & Backlog](docs/PROJECT_STATUS.md)
-- [Demo Script](docs/DEMO_SCRIPT.md)
+- [IAM Roles & Policies](docs/IAM_ROLES_AND_POLICIES.md)
 - [CUR Export Manager Technical Docs](docs/CUR_EXPORT_MANAGER.md)
 - [AWS Billing Transfer Documentation](https://docs.aws.amazon.com/awsaccountbilling/latest/aboutv2/orgs_transfer_billing.html)
+
+## Production Recommendations
+
+The following are recommended for production deployments but not enforced by default:
+
+| Recommendation | How to Enable |
+|---------------|---------------|
+| **CloudTrail logging** | Enable CloudTrail in your account to audit all API calls. This is an account-level setting, not application-specific. |
+| **Bedrock invocation logging** | Enable in the [Bedrock console](https://console.aws.amazon.com/bedrock/home#/settings) → Settings → Invocation logging → S3 or CloudWatch. |
+| **Custom domain + TLS 1.2** | Attach an ACM certificate to CloudFront and set `minimumProtocolVersion: TLS_V1_2_2021`. Requires a Route 53 hosted zone or external DNS. |
+| **Remove localhost callback URLs** | For production-only deployments, remove `http://localhost:*` from the Cognito callback URLs in `packages/common/constructs/src/core/user-identity.ts`. These are included for local development. |
+| **CloudWatch alarms** | Add alarms for Fargate CPU/memory, API Gateway 5xx errors, and ALB unhealthy targets. |
+| **WAF rate limiting** | The portal includes a WAF WebACL on CloudFront. Add rate-based rules for additional DDoS protection. |

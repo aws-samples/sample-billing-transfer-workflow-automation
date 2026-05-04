@@ -18,6 +18,8 @@ When an AWS Partner uses [Billing Transfer](https://docs.aws.amazon.com/awsaccou
 
 ## Architecture
 
+![Architecture Diagram](docs/architecture-diagram.jpg)
+
 ```
 ┌─────────────────────────────────────────────────────────────────────┐
 │                        React Frontend (Vite)                        │

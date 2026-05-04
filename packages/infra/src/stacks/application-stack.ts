@@ -256,7 +256,10 @@ export class ApplicationStack extends Stack {
       natGateways: 1,
     });
 
-    const cluster = new ecs.Cluster(this, 'BillingApiCluster', { vpc });
+    const cluster = new ecs.Cluster(this, 'BillingApiCluster', {
+      vpc,
+      containerInsightsV2: ecs.ContainerInsights.ENABLED,
+    });
 
     const image = new ecr_assets.DockerImageAsset(this, 'BillingApiImage', {
       directory: url.fileURLToPath(new URL('../../../..', import.meta.url)),
@@ -299,7 +302,10 @@ export class ApplicationStack extends Stack {
       image: ecs.ContainerImage.fromDockerImageAsset(image),
       logging: ecs.LogDrivers.awsLogs({
         streamPrefix: 'billing-api',
-        logRetention: logs.RetentionDays.TWO_WEEKS,
+        logGroup: new logs.LogGroup(this, 'BillingApiContainerLogs', {
+          retention: logs.RetentionDays.TWO_WEEKS,
+          encryptionKey: glueKey,
+        }),
       }),
       environment: {
         AWS_REGION: this.region,
@@ -331,10 +337,21 @@ export class ApplicationStack extends Stack {
       assignPublicIp: false,
     });
 
+    const albLogsBucket = new s3.Bucket(this, 'AlbLogsBucket', {
+      enforceSSL: true,
+      versioned: true,
+      encryption: s3.BucketEncryption.S3_MANAGED,
+      blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
+      lifecycleRules: [{ expiration: Duration.days(90) }],
+      serverAccessLogsPrefix: 'access-logs/',
+    });
+
     const alb = new elbv2.ApplicationLoadBalancer(this, 'BillingApiAlb', {
       vpc,
-      internetFacing: true,
+      internetFacing: false,
+      dropInvalidHeaderFields: true,
     });
+    alb.logAccessLogs(albLogsBucket, 'alb-logs');
 
     const listener = alb.addListener('HttpListener', { port: 80 });
     listener.addTargets('BillingApiTarget', {
@@ -348,8 +365,20 @@ export class ApplicationStack extends Stack {
 
     // ── API Gateway (Cognito auth) → ALB ───────────────────────────────────
 
+    const apiLogGroup = new logs.LogGroup(this, 'BillingApiAccessLogs', {
+      retention: logs.RetentionDays.TWO_WEEKS,
+      encryptionKey: glueKey,
+    });
+
     const api = new apigateway.RestApi(this, 'BillingApi', {
       restApiName: 'BillingApi',
+      deployOptions: {
+        accessLogDestination: new apigateway.LogGroupLogDestination(apiLogGroup),
+        accessLogFormat: apigateway.AccessLogFormat.jsonWithStandardFields(),
+        loggingLevel: apigateway.MethodLoggingLevel.INFO,
+        tracingEnabled: true,
+        cachingEnabled: false,
+      },
       defaultCorsPreflightOptions: {
         allowOrigins: apigateway.Cors.ALL_ORIGINS,
         allowMethods: apigateway.Cors.ALL_METHODS,

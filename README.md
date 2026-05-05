@@ -230,6 +230,85 @@ All done from the portal UI — no console or CLI needed:
 
 > The Athena table name is auto-discovered from the Glue catalog — no manual configuration needed.
 
+### Deploy via EC2 (no local toolchain required)
+
+If you cannot install Node.js, Python, or Docker locally (e.g. locked-down corporate laptop), deploy from a temporary EC2 instance instead. A CloudFormation template is provided.
+
+#### Step 1: Upload zip to S3
+
+1. Go to **S3** in AWS Console → **Create bucket** (any name, e.g. `deploy-temp`)
+2. Upload the `wither-bills.zip` file to that bucket
+
+#### Step 2: Launch deploy instance
+
+1. Go to **CloudFormation → Create stack → Upload a template file**
+2. Select `docs/deploy-instance.yaml` from the zip
+3. Stack name: `deploy-instance`
+4. Parameter `S3ZipPath`: enter `s3://YOUR-BUCKET/wither-bills.zip`
+5. Acknowledge IAM resource creation → Submit
+6. Wait ~3 minutes for CREATE_COMPLETE
+
+#### Step 3: Connect and deploy
+
+1. Go to **EC2 → Instances** → select `billing-portal-deploy` → **Connect → Session Manager → Connect**
+2. Run:
+
+```bash
+sudo su - ec2-user
+cd ~/wither-bills
+
+# Remove empty AWS_PROFILE (EC2 uses instance role automatically)
+sed -i '/^AWS_PROFILE=/d' .env
+
+pnpm install
+pnpm configure          # Accept defaults, leave AWS_PROFILE blank
+sed -i '/^AWS_PROFILE=/d' .env   # Remove if configure re-added it
+
+pnpm nx run-many --target build --all
+pnpm nx run @billing-partner-portal/infra:deploy
+```
+
+#### Step 4: Create login user
+
+Replace values from the deploy output:
+
+```bash
+aws cognito-idp admin-create-user \
+  --user-pool-id <UserPoolId> \
+  --username admin \
+  --temporary-password 'TempPass123!' \
+  --message-action SUPPRESS
+
+aws cognito-idp admin-set-user-password \
+  --user-pool-id <UserPoolId> \
+  --username admin \
+  --password 'YourSecurePassword!' \
+  --permanent
+
+aws cognito-idp update-user-pool-client \
+  --user-pool-id <UserPoolId> \
+  --client-id <ClientId> \
+  --callback-urls "https://<CloudFrontDomain>" "http://localhost:4200" \
+  --logout-urls "https://<CloudFrontDomain>" "http://localhost:4200" \
+  --supported-identity-providers COGNITO \
+  --allowed-o-auth-flows code \
+  --allowed-o-auth-scopes email openid profile \
+  --allowed-o-auth-flows-user-pool-client
+```
+
+#### Step 5: Access the portal
+
+Open `https://<CloudFrontDomain>` in any browser and sign in.
+
+#### Step 6: Clean up deploy resources
+
+The portal runs on Fargate — the EC2 is no longer needed:
+
+1. **CloudFormation** → delete `deploy-instance` stack
+2. **S3** → empty and delete the temp bucket
+
+---
+
 ### Local Development
 
 Run the application locally against your AWS account. Requires AWS CLI credentials configured for the bill-receiver account.

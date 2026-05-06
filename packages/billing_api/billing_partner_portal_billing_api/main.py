@@ -1716,6 +1716,7 @@ class BulkCreateInput(BaseModel):
     s3_bucket: str
     format: str = "PARQUET"
     export_type: str = "CUR_2_0"  # CUR_2_0 or LEGACY
+    billing_groups: list[str] | None = None  # If provided, only create for these
 
 
 class BulkCreateResult(BaseModel):
@@ -1785,9 +1786,9 @@ def _create_legacy_cur_report(
 
 
 def _bulk_create_missing(input: BulkCreateInput) -> BulkCreateResult:
-    """Create CUR exports for all billing groups that don't have one — both Showback and My View."""
+    """Create CUR exports for selected billing groups (or all missing if none specified)."""
     data = _fetch_cur_manager()
-    missing = data.billing_groups_without_cur
+    missing = input.billing_groups if input.billing_groups else data.billing_groups_without_cur
     if not missing:
         return BulkCreateResult(created=[], failed=[], message="All billing groups already have CUR exports.")
 

@@ -113,6 +113,7 @@ function CurManagerPage() {
   const [crawlerLoading, setCrawlerLoading] = useState(false);
   const [flashItems, setFlashItems] = useState<any[]>([]);
   const [selectedExports, setSelectedExports] = useState<CurExportInfo[]>([]);
+  const [selectedMissing, setSelectedMissing] = useState<string[]>([]);
   const [deleting, setDeleting] = useState(false);
   const [filterText, setFilterText] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
@@ -245,6 +246,8 @@ function CurManagerPage() {
   };
 
   const handleBulkCreate = async () => {
+    const toCreate = selectedMissing.length > 0 ? selectedMissing : data?.billingGroupsWithoutCur || [];
+    if (toCreate.length === 0) return;
     setBulkCreating(true);
     try {
       const resp = await apiFetch(`/cur-manager/create-all-missing`, {
@@ -254,6 +257,7 @@ function CurManagerPage() {
           s3_bucket: data?.defaultBucket || newBucket,
           format: 'PARQUET',
           export_type: exportType.value,
+          billing_groups: toCreate,
         }),
       });
       const result = await resp.json();
@@ -376,7 +380,7 @@ function CurManagerPage() {
         {missingCount > 0 && (
           <Alert
             type="warning"
-            header={`${missingCount} billing group(s) have no CUR export`}
+            header={`${missingCount} billing group(s) have no CUR export — select which to create`}
             action={
               <SpaceBetween direction="horizontal" size="xs">
                 <Select
@@ -392,18 +396,50 @@ function CurManagerPage() {
                     { label: 'CUR 2.0 (5 export limit)', value: 'CUR_2_0' },
                   ]}
                 />
-                <Button loading={bulkCreating} onClick={handleBulkCreate}>
-                  Create all missing exports
+                <Button
+                  loading={bulkCreating}
+                  onClick={handleBulkCreate}
+                  disabled={selectedMissing.length === 0}
+                >
+                  {`Create exports (${selectedMissing.length} selected)`}
                 </Button>
               </SpaceBetween>
             }
           >
-            {data!.billingGroupsWithoutCur.map((name, i) => (
-              <span key={name}>
-                {i > 0 && ', '}
-                <strong>{name}</strong>
-              </span>
-            ))}
+            <SpaceBetween direction="vertical" size="xxs">
+              <Box>
+                <Button
+                  variant="link"
+                  onClick={() =>
+                    setSelectedMissing(
+                      selectedMissing.length === missingCount
+                        ? []
+                        : [...data!.billingGroupsWithoutCur],
+                    )
+                  }
+                >
+                  {selectedMissing.length === missingCount
+                    ? 'Deselect all'
+                    : 'Select all'}
+                </Button>
+              </Box>
+              {data!.billingGroupsWithoutCur.map((name) => (
+                <label key={name} style={{ cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={selectedMissing.includes(name)}
+                    onChange={(e) =>
+                      setSelectedMissing(
+                        e.target.checked
+                          ? [...selectedMissing, name]
+                          : selectedMissing.filter((n) => n !== name),
+                      )
+                    }
+                  />{' '}
+                  <strong>{name}</strong>
+                </label>
+              ))}
+            </SpaceBetween>
           </Alert>
         )}
 

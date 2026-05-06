@@ -138,7 +138,7 @@ function CurManagerPage() {
     value: 'SHOWBACK',
   });
   const [exportType, setExportType] = useState({
-    label: 'Legacy CUR (recommended — 1000 export quota)',
+    label: 'Legacy CUR',
     value: 'LEGACY',
   });
 
@@ -390,10 +390,10 @@ function CurManagerPage() {
                   }
                   options={[
                     {
-                      label: 'Legacy CUR (recommended — 1000 quota)',
+                      label: 'Legacy CUR',
                       value: 'LEGACY',
                     },
-                    { label: 'CUR 2.0 (5 export limit)', value: 'CUR_2_0' },
+                    { label: 'CUR 2.0', value: 'CUR_2_0' },
                   ]}
                 />
                 <Button

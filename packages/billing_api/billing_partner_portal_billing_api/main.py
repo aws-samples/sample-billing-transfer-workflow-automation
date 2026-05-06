@@ -1854,21 +1854,75 @@ class CrawlerStatus(BaseModel):
 @app.post("/cur-manager/run-crawler")
 @tracer.capture_method
 async def run_crawler() -> CrawlerStatus:
-    """Start the Glue crawler to catalog CUR data for Athena queries."""
+    """Auto-discover all CUR S3 paths, update crawler targets, then start the crawler."""
     glue_client = _boto_session().client("glue")
     try:
+        s3_targets = _discover_cur_s3_targets()
+        if s3_targets:
+            glue_client.update_crawler(
+                Name=GLUE_CRAWLER_NAME,
+                Targets={"S3Targets": [{"Path": p} for p in s3_targets]},
+            )
+            logger.info(f"Updated crawler with {len(s3_targets)} S3 targets")
+
         resp = glue_client.get_crawler(Name=GLUE_CRAWLER_NAME)
         state = resp["Crawler"]["State"]
         if state == "RUNNING":
             return CrawlerStatus(status="ALREADY_RUNNING", message="Crawler is already running.")
         glue_client.start_crawler(Name=GLUE_CRAWLER_NAME)
-        return CrawlerStatus(status="STARTED", message="Crawler started. Table will be available in a few minutes.")
+        return CrawlerStatus(
+            status="STARTED",
+            message=f"Crawler started with {len(s3_targets)} S3 target(s). Table will be available in a few minutes.",
+        )
     except glue_client.exceptions.EntityNotFoundException:
         return CrawlerStatus(
             status="NOT_FOUND", message=f"Crawler '{GLUE_CRAWLER_NAME}' not found. Deploy infrastructure first."
         )
     except glue_client.exceptions.CrawlerRunningException:
         return CrawlerStatus(status="ALREADY_RUNNING", message="Crawler is already running.")
+
+
+def _discover_cur_s3_targets() -> list[str]:
+    """Discover all S3 paths from legacy CUR reports and CUR 2.0 exports (precise paths only)."""
+    paths: set[str] = set()
+
+    # Legacy CUR reports: data lives at s3://bucket/prefix/report-name/
+    try:
+        cur_client = _boto_session().client("cur", region_name="us-east-1")
+        reports = cur_client.describe_report_definitions().get("ReportDefinitions", [])
+        for r in reports:
+            bucket = r.get("S3Bucket", "")
+            prefix = r.get("S3Prefix", "").rstrip("/")
+            name = r.get("ReportName", "")
+            if bucket and name:
+                path = f"s3://{bucket}/{prefix}/{name}/" if prefix else f"s3://{bucket}/{name}/"
+                paths.add(path)
+    except Exception as e:
+        logger.warning(f"Could not list legacy CUR reports: {e}")
+
+    # CUR 2.0 exports: data lives at s3://bucket/prefix/
+    try:
+        bcm_client = _boto_session().client("bcm-data-exports", region_name="us-east-1")
+        exports = bcm_client.list_exports().get("Exports", [])
+        for exp in exports:
+            try:
+                detail = bcm_client.get_export(ExportArn=exp["ExportArn"]).get("Export", {})
+                s3_dest = detail.get("DestinationConfigurations", {}).get("S3Destination", {})
+                bucket = s3_dest.get("S3Bucket", "")
+                prefix = s3_dest.get("S3Prefix", "").rstrip("/")
+                if bucket and prefix:
+                    paths.add(f"s3://{bucket}/{prefix}/")
+            except Exception:
+                continue
+    except Exception as e:
+        logger.warning(f"Could not list CUR 2.0 exports: {e}")
+
+    # Also include the portal's own CUR bucket
+    cur_bucket = os.environ.get("CUR_BUCKET_NAME", "")
+    if cur_bucket:
+        paths.add(f"s3://{cur_bucket}/cur-exports/")
+
+    return sorted(paths)
 
 
 # ── Customer Reports ────────────────────────────────────────────────────────

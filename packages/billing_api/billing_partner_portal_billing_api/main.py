@@ -1369,6 +1369,7 @@ class CurManagerData(BaseModel):
 class CreateCurExportInput(BaseModel):
     billing_group_name: str
     billing_group_arn: str
+    primary_account_id: str = ""
     s3_bucket: str
     s3_prefix: str = "cur-exports"
     format: str = "PARQUET"  # PARQUET | TEXT_OR_CSV
@@ -1601,8 +1602,8 @@ def _create_cur_export(input: CreateCurExportInput) -> CreateCurExportResult:
         resp = billing_client.list_billing_views()
         views = resp.get("BillingViews", resp.get("billingViews", []))
         view_type = "BILLING_TRANSFER_SHOWBACK" if input.billing_view == "SHOWBACK" else "BILLING_TRANSFER"
-        # Extract account ID from billing group name (e.g., bg-XXXXXXXXXXXX → XXXXXXXXXXXX)
-        bg_account = input.billing_group_name.replace("bg-", "")
+        # Match billing view by source account ID (= billing group's primary account)
+        bg_account = input.primary_account_id
         for v in views:
             vtype = v.get("billingViewType", v.get("BillingViewType", ""))
             src = v.get("sourceAccountId", v.get("SourceAccountId", ""))
@@ -1724,7 +1725,7 @@ class BulkCreateResult(BaseModel):
 
 
 def _create_legacy_cur_report(
-    billing_group_name: str, billing_group_arn: str, s3_bucket: str, billing_view: str
+    billing_group_name: str, billing_group_arn: str, s3_bucket: str, billing_view: str, primary_account_id: str = ""
 ) -> CreateCurExportResult:
     """Create a legacy CUR report using cur:PutReportDefinition (1000 quota for billing transfer accounts)."""
     cur_client = _boto_session().client("cur", region_name="us-east-1")
@@ -1741,7 +1742,7 @@ def _create_legacy_cur_report(
         resp = billing_client.list_billing_views()
         views = resp.get("BillingViews", resp.get("billingViews", []))
         view_type = "BILLING_TRANSFER_SHOWBACK" if billing_view == "SHOWBACK" else "BILLING_TRANSFER"
-        bg_account = billing_group_name.replace("bg-", "")
+        bg_account = primary_account_id
         for v in views:
             vtype = v.get("billingViewType", v.get("BillingViewType", ""))
             src = v.get("sourceAccountId", v.get("SourceAccountId", ""))
@@ -1790,8 +1791,9 @@ def _bulk_create_missing(input: BulkCreateInput) -> BulkCreateResult:
     if not missing:
         return BulkCreateResult(created=[], failed=[], message="All billing groups already have CUR exports.")
 
-    # Find ARNs for missing billing groups
+    # Find ARNs and primary accounts for missing billing groups
     bg_arn_map = {bg.name: bg.arn for bg in data.billing_groups}
+    bg_account_map = {bg.name: bg.primary_account_id for bg in data.billing_groups}
 
     created = []
     failed = []
@@ -1806,12 +1808,14 @@ def _bulk_create_missing(input: BulkCreateInput) -> BulkCreateResult:
                     billing_group_arn=bg_arn_map.get(bg_name, ""),
                     s3_bucket=input.s3_bucket,
                     billing_view=view,
+                    primary_account_id=bg_account_map.get(bg_name, ""),
                 )
             else:
                 result = _create_cur_export(
                     CreateCurExportInput(
                         billing_group_name=bg_name,
                         billing_group_arn=bg_arn_map.get(bg_name, ""),
+                        primary_account_id=bg_account_map.get(bg_name, ""),
                         s3_bucket=input.s3_bucket,
                         s3_prefix="cur-exports",
                         format=input.format,

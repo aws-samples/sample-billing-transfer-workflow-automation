@@ -407,6 +407,11 @@ function CurManagerPage() {
             }
           >
             <SpaceBetween direction="vertical" size="xxs">
+              {selectedMissing.length > 5 && (
+                <Box color="text-status-warning">
+                  ⚠️ Select up to 5 billing groups at a time.
+                </Box>
+              )}
               <Box>
                 <Button
                   variant="link"

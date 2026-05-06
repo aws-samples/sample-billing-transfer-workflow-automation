@@ -399,7 +399,7 @@ function CurManagerPage() {
                 <Button
                   loading={bulkCreating}
                   onClick={handleBulkCreate}
-                  disabled={selectedMissing.length === 0}
+                  disabled={selectedMissing.length === 0 || selectedMissing.length > 5}
                 >
                   {`Create exports (${selectedMissing.length} selected)`}
                 </Button>
@@ -412,22 +412,6 @@ function CurManagerPage() {
                   ⚠️ Select up to 5 billing groups at a time.
                 </Box>
               )}
-              <Box>
-                <Button
-                  variant="link"
-                  onClick={() =>
-                    setSelectedMissing(
-                      selectedMissing.length === missingCount
-                        ? []
-                        : [...data!.billingGroupsWithoutCur],
-                    )
-                  }
-                >
-                  {selectedMissing.length === missingCount
-                    ? 'Deselect all'
-                    : 'Select all'}
-                </Button>
-              </Box>
               {data!.billingGroupsWithoutCur.map((name) => (
                 <label key={name} style={{ cursor: 'pointer' }}>
                   <input

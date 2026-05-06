@@ -136,6 +136,10 @@ function CurManagerPage() {
     label: 'Showback / Chargeback',
     value: 'SHOWBACK',
   });
+  const [exportType, setExportType] = useState({
+    label: 'Legacy CUR (recommended — 1000 export quota)',
+    value: 'LEGACY',
+  });
 
   const flash = (type: string, content: string) =>
     setFlashItems([
@@ -249,6 +253,7 @@ function CurManagerPage() {
         body: JSON.stringify({
           s3_bucket: data?.defaultBucket || newBucket,
           format: 'PARQUET',
+          export_type: exportType.value,
         }),
       });
       const result = await resp.json();
@@ -373,9 +378,24 @@ function CurManagerPage() {
             type="warning"
             header={`${missingCount} billing group(s) have no CUR export`}
             action={
-              <Button loading={bulkCreating} onClick={handleBulkCreate}>
-                Create all missing exports
-              </Button>
+              <SpaceBetween direction="horizontal" size="xs">
+                <Select
+                  selectedOption={exportType}
+                  onChange={({ detail }) =>
+                    setExportType(detail.selectedOption as any)
+                  }
+                  options={[
+                    {
+                      label: 'Legacy CUR (recommended — 1000 quota)',
+                      value: 'LEGACY',
+                    },
+                    { label: 'CUR 2.0 (5 export limit)', value: 'CUR_2_0' },
+                  ]}
+                />
+                <Button loading={bulkCreating} onClick={handleBulkCreate}>
+                  Create all missing exports
+                </Button>
+              </SpaceBetween>
             }
           >
             {data!.billingGroupsWithoutCur.map((name, i) => (

@@ -1714,12 +1714,73 @@ async def delete_cur_export(input: DeleteCurExportInput) -> DeleteCurExportResul
 class BulkCreateInput(BaseModel):
     s3_bucket: str
     format: str = "PARQUET"
+    export_type: str = "CUR_2_0"  # CUR_2_0 or LEGACY
 
 
 class BulkCreateResult(BaseModel):
     created: list[str]
     failed: list[str]
     message: str
+
+
+def _create_legacy_cur_report(
+    billing_group_name: str, billing_group_arn: str, s3_bucket: str, billing_view: str
+) -> CreateCurExportResult:
+    """Create a legacy CUR report using cur:PutReportDefinition (1000 quota for billing transfer accounts)."""
+    cur_client = _boto_session().client("cur", region_name="us-east-1")
+
+    safe_name = billing_group_name.lower().replace(" ", "-").replace("_", "-")
+    view_tag = "showback" if billing_view == "SHOWBACK" else "myview"
+    ts = datetime.now().strftime("%Y%m%d%H%M")
+    report_name = f"cur-{safe_name}-{view_tag}-{ts}"
+
+    # Resolve billing view ARN
+    billing_view_arn = ""
+    try:
+        billing_client = _boto_session().client("billing")
+        resp = billing_client.list_billing_views()
+        views = resp.get("BillingViews", resp.get("billingViews", []))
+        view_type = "BILLING_TRANSFER_SHOWBACK" if billing_view == "SHOWBACK" else "BILLING_TRANSFER"
+        bg_account = billing_group_name.replace("bg-", "")
+        for v in views:
+            vtype = v.get("billingViewType", v.get("BillingViewType", ""))
+            src = v.get("sourceAccountId", v.get("SourceAccountId", ""))
+            if vtype == view_type and src == bg_account:
+                billing_view_arn = v.get("arn", v.get("Arn", ""))
+                break
+    except Exception as e:
+        logger.warning(f"Could not resolve billing view ARN for legacy CUR: {e}")
+
+    report_def: dict = {
+        "ReportName": report_name,
+        "TimeUnit": "DAILY",
+        "Format": "Parquet",
+        "Compression": "Parquet",
+        "AdditionalSchemaElements": ["RESOURCES"],
+        "S3Bucket": s3_bucket,
+        "S3Prefix": f"cur-exports/{safe_name}",
+        "S3Region": os.environ.get("AWS_REGION", "us-east-1"),
+        "AdditionalArtifacts": ["ATHENA"],
+        "RefreshClosedReports": True,
+        "ReportVersioning": "OVERWRITE_REPORT",
+    }
+    if billing_view_arn:
+        report_def["BillingViewArn"] = billing_view_arn
+
+    try:
+        cur_client.put_report_definition(ReportDefinition=report_def)
+        return CreateCurExportResult(
+            success=True,
+            export_name=report_name,
+            message=f"Legacy CUR report '{report_name}' created.",
+        )
+    except Exception as e:
+        logger.error(f"put_report_definition error: {e}")
+        return CreateCurExportResult(
+            success=False,
+            export_name=report_name,
+            message=f"Failed to create legacy CUR: {str(e)}",
+        )
 
 
 def _bulk_create_missing(input: BulkCreateInput) -> BulkCreateResult:
@@ -1739,16 +1800,24 @@ def _bulk_create_missing(input: BulkCreateInput) -> BulkCreateResult:
         for view in ["SHOWBACK", "MY_VIEW"]:
             if op_count > 0 and op_count % 3 == 0:
                 time.sleep(1)  # Throttle: 3 exports then pause to avoid BCM rate limits
-            result = _create_cur_export(
-                CreateCurExportInput(
+            if input.export_type == "LEGACY":
+                result = _create_legacy_cur_report(
                     billing_group_name=bg_name,
                     billing_group_arn=bg_arn_map.get(bg_name, ""),
                     s3_bucket=input.s3_bucket,
-                    s3_prefix="cur-exports",
-                    format=input.format,
                     billing_view=view,
                 )
-            )
+            else:
+                result = _create_cur_export(
+                    CreateCurExportInput(
+                        billing_group_name=bg_name,
+                        billing_group_arn=bg_arn_map.get(bg_name, ""),
+                        s3_bucket=input.s3_bucket,
+                        s3_prefix="cur-exports",
+                        format=input.format,
+                        billing_view=view,
+                    )
+                )
             if result.success:
                 created.append(result.export_name)
             else:

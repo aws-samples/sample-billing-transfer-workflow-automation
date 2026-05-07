@@ -1488,8 +1488,29 @@ def _fetch_cur_manager() -> CurManagerData:
         detail = _get_export_detail(de_client, arn) if arn else {}
         exports.append(_parse_export(ref, detail, bg_name_map, bg_account_map))
 
-    # Find billing groups that don't have a CUR export
+    # Find billing groups that don't have a CUR export (check both CUR 2.0 and legacy)
     covered = {e.billing_group_name for e in exports if e.billing_group_name}
+
+    # Also check legacy CUR reports for coverage
+    try:
+        cur_client = _boto_session().client("cur", region_name="us-east-1")
+        legacy_reports = cur_client.describe_report_definitions().get("ReportDefinitions", [])
+        # Match legacy reports to billing groups by billing view ARN source account
+        billing_client = _boto_session().client("billing")
+        views_resp = billing_client.list_billing_views().get("billingViews", [])
+        # Build map: billing view ARN -> source account ID
+        view_to_account = {v.get("arn", ""): v.get("sourceAccountId", "") for v in views_resp}
+        # Build map: primary account -> billing group name
+        account_to_bg = {bg.primary_account_id: bg.name for bg in billing_groups}
+        for r in legacy_reports:
+            bv_arn = r.get("BillingViewArn", "")
+            src_account = view_to_account.get(bv_arn, "")
+            bg_name = account_to_bg.get(src_account, "")
+            if bg_name:
+                covered.add(bg_name)
+    except Exception as e:
+        logger.warning(f"Could not check legacy CUR coverage: {e}")
+
     missing = sorted(bg_names - covered)
 
     # Build billing group options for the create form

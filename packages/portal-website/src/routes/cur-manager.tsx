@@ -60,8 +60,8 @@ const COLUMN_DEFS = [
     id: 'status',
     header: 'Status',
     cell: (e: CurExportInfo) => (
-      <StatusIndicator type={e.status === 'HEALTHY' ? 'success' : 'error'}>
-        {e.status}
+      <StatusIndicator type={e.status === 'HEALTHY' ? 'success' : e.status === 'IN_PROGRESS' ? 'in-progress' : 'error'}>
+        {e.status === 'IN_PROGRESS' ? 'In Progress' : e.status}
       </StatusIndicator>
     ),
     width: 120,

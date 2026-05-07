@@ -1508,6 +1508,22 @@ def _fetch_cur_manager() -> CurManagerData:
             bg_name = account_to_bg.get(src_account, "")
             if bg_name:
                 covered.add(bg_name)
+            # Add to exports table
+            view_type = "SHOWBACK" if "showback" in bv_arn.lower() else "MY_VIEW"
+            status = "HEALTHY" if r.get("ReportStatus", {}).get("lastDelivery") else "IN_PROGRESS"
+            exports.append(
+                CurExportInfo(
+                    export_name=r.get("ReportName", ""),
+                    export_arn=None,
+                    status=status,
+                    billing_view=view_type,
+                    s3_bucket=r.get("S3Bucket", ""),
+                    s3_prefix=r.get("S3Prefix", ""),
+                    format=r.get("Format", "Parquet"),
+                    billing_group_name=bg_name or None,
+                    last_refreshed=r.get("ReportStatus", {}).get("lastDelivery"),
+                )
+            )
     except Exception as e:
         logger.warning(f"Could not check legacy CUR coverage: {e}")
 

@@ -486,7 +486,7 @@ function CurManagerPage() {
           onSelectionChange={({ detail }) =>
             setSelectedExports(detail.selectedItems)
           }
-          trackBy="exportArn"
+          trackBy="exportName"
           filter={
             <TextFilter
               filteringText={filterText}

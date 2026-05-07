@@ -21,6 +21,26 @@ load_dotenv()
 
 logger = logging.getLogger(__name__)
 
+# Thread-safe context for current account (used by _boto_session)
+import contextvars  # noqa: E402
+
+_current_account_id: contextvars.ContextVar[str | None] = contextvars.ContextVar("_current_account_id", default=None)
+
+# Middleware to set account context from X-Account-Id header or account_id query param
+from starlette.requests import Request as StarletteRequest  # noqa: E402
+
+
+@app.middleware("http")
+async def account_context_middleware(request: StarletteRequest, call_next):
+    """Set the current account context from request header or query param."""
+    account_id = request.headers.get("x-account-id") or request.query_params.get("account_id")
+    token = _current_account_id.set(account_id if account_id else None)
+    try:
+        response = await call_next(request)
+        return response
+    finally:
+        _current_account_id.reset(token)
+
 
 class EchoOutput(BaseModel):
     message: str
@@ -1327,7 +1347,15 @@ async def credit_tracker(demo: bool = False) -> CreditTrackerData:
 # ── CUR Export Manager ──────────────────────────────────────────────────────
 
 
+# Cache for assumed sessions (account_id -> (session, expiry))
+_assumed_session_cache: dict[str, tuple[boto3.Session, datetime]] = {}
+
+
 def _boto_session():
+    """Get a boto3 session — uses assumed role if account context is set."""
+    account_id = _current_account_id.get()
+    if account_id:
+        return _get_assumed_session(account_id)
     profile = os.environ.get("AWS_PROFILE", None)
     region = os.environ.get("AWS_REGION", "us-east-1")
     return boto3.Session(profile_name=profile, region_name=region)
@@ -1370,15 +1398,23 @@ def _list_accounts() -> list[AccountInfo]:
 
 
 def _get_assumed_session(account_id: str) -> boto3.Session:
-    """Assume role into a target bill-receiver account and return a session."""
+    """Assume role into a target bill-receiver account and return a session (cached for 50 min)."""
+    # Check cache
+    if account_id in _assumed_session_cache:
+        session, expiry = _assumed_session_cache[account_id]
+        if datetime.now() < expiry:
+            return session
+
     accounts = _list_accounts()
     account = next((a for a in accounts if a.account_id == account_id), None)
     if not account:
         raise ValueError(f"Account {account_id} not found in registry")
 
     role_arn = account.role_arn or f"arn:aws:iam::{account_id}:role/{CROSS_ACCOUNT_ROLE_NAME}"
-    session = _boto_session()
-    sts = session.client("sts")
+    profile = os.environ.get("AWS_PROFILE", None)
+    region = os.environ.get("AWS_REGION", "us-east-1")
+    base_session = boto3.Session(profile_name=profile, region_name=region)
+    sts = base_session.client("sts")
     resp = sts.assume_role(
         RoleArn=role_arn,
         RoleSessionName=f"billing-portal-{account_id[:8]}",
@@ -1386,12 +1422,14 @@ def _get_assumed_session(account_id: str) -> boto3.Session:
         DurationSeconds=3600,
     )
     creds = resp["Credentials"]
-    return boto3.Session(
+    assumed = boto3.Session(
         aws_access_key_id=creds["AccessKeyId"],
         aws_secret_access_key=creds["SecretAccessKey"],
         aws_session_token=creds["SessionToken"],
         region_name=account.region,
     )
+    _assumed_session_cache[account_id] = (assumed, datetime.now() + timedelta(minutes=50))
+    return assumed
 
 
 def _get_session_for_account(account_id: str | None) -> boto3.Session:

@@ -42,6 +42,13 @@ async def account_context_middleware(request: StarletteRequest, call_next):
         _current_account_id.reset(token)
 
 
+async def _run_with_context(fn, *args):
+    """Run a sync function in executor while preserving the account context."""
+    ctx = contextvars.copy_context()
+    loop = asyncio.get_event_loop()
+    return await loop.run_in_executor(None, ctx.run, fn, *args)
+
+
 class EchoOutput(BaseModel):
     message: str
 
@@ -745,32 +752,28 @@ def _fetch_finops() -> FinOpsData:
 @tracer.capture_method
 async def dashboard() -> DashboardData:
     """Fetch key billing metrics for the home page dashboard."""
-    loop = asyncio.get_event_loop()
-    return await loop.run_in_executor(None, _fetch_dashboard)
+    return await _run_with_context(_fetch_dashboard)
 
 
 @app.get("/transfer-dashboard")
 @tracer.capture_method
 async def transfer_dashboard() -> TransferDashboardData:
     """Fetch billing transfer overview with per-account margin analysis."""
-    loop = asyncio.get_event_loop()
-    return await loop.run_in_executor(None, _fetch_transfer_dashboard)
+    return await _run_with_context(_fetch_transfer_dashboard)
 
 
 @app.get("/billing-conductor")
 @tracer.capture_method
 async def billing_conductor() -> BillingConductorData:
     """Fetch pricing plans, rules, and custom line items from Billing Conductor."""
-    loop = asyncio.get_event_loop()
-    return await loop.run_in_executor(None, _fetch_billing_conductor)
+    return await _run_with_context(_fetch_billing_conductor)
 
 
 @app.get("/finops")
 @tracer.capture_method
 async def finops() -> FinOpsData:
     """Fetch financial operations data: usage breakdown, margin history, budgets, credits, anomalies."""
-    loop = asyncio.get_event_loop()
-    return await loop.run_in_executor(None, _fetch_finops)
+    return await _run_with_context(_fetch_finops)
 
 
 @app.get("/echo")
@@ -797,9 +800,8 @@ async def chat(input: ChatInput) -> JsonStreamingResponse:
         try:
             yield StreamChunk(content="", chunk_type="thinking")
 
-            loop = asyncio.get_event_loop()
             with get_agent(session_id) as orchestrator:
-                response = await loop.run_in_executor(None, orchestrator, input.message)
+                response = await _run_with_context(orchestrator, input.message)
                 msg = getattr(response, "message", response)
                 if isinstance(msg, dict):
                     content = msg.get("content", msg)
@@ -1032,8 +1034,7 @@ def _fetch_gap_analysis() -> GapAnalysisData:
 @tracer.capture_method
 async def gap_analysis(demo: bool = False) -> GapAnalysisData:
     """Detect pro forma gaps. Pass ?demo=true to inject simulated gaps for testing."""
-    loop = asyncio.get_event_loop()
-    data = await loop.run_in_executor(None, _fetch_gap_analysis)
+    data = await _run_with_context(_fetch_gap_analysis)
     if demo:
         # Inject simulated gaps for demo/testing
         for bg in data.billing_groups:
@@ -1149,8 +1150,7 @@ def _apply_all_clis(input: ApplyAllClisInput) -> ApplyAllClisResult:
 @tracer.capture_method
 async def apply_clis(input: ApplyAllClisInput) -> ApplyAllClisResult:
     """Create custom line items in Billing Conductor to close pro forma gaps."""
-    loop = asyncio.get_event_loop()
-    return await loop.run_in_executor(None, _apply_all_clis, input)
+    return await _run_with_context(_apply_all_clis, input)
 
 
 # ── Reseller Commission ─────────────────────────────────────────────────────
@@ -1199,8 +1199,7 @@ def _apply_commission(items: list[CommissionInput]) -> CommissionResult:
 @tracer.capture_method
 async def apply_commission(items: list[CommissionInput]) -> CommissionResult:
     """Create percentage-based FEE CLIs as reseller commission."""
-    loop = asyncio.get_event_loop()
-    return await loop.run_in_executor(None, _apply_commission, items)
+    return await _run_with_context(_apply_commission, items)
 
 
 # ── Credit Tracker ───────────────────────────────────────────────────────────
@@ -1323,8 +1322,7 @@ def _fetch_credit_tracker() -> CreditTrackerData:
 @tracer.capture_method
 async def credit_tracker(demo: bool = False) -> CreditTrackerData:
     """Per-billing-group credit visibility and CLI modeling status. Pass ?demo=true for simulated MAP credits."""
-    loop = asyncio.get_event_loop()
-    data = await loop.run_in_executor(None, _fetch_credit_tracker)
+    data = await _run_with_context(_fetch_credit_tracker)
     if demo:
         total_credits = 0.0
         total_modeled = 0.0
@@ -1390,7 +1388,10 @@ class AccountTestResult(BaseModel):
 
 
 def _get_accounts_table():
-    session = _boto_session()
+    """Always use local session for DynamoDB (accounts table is in portal account)."""
+    profile = os.environ.get("AWS_PROFILE", None)
+    region = os.environ.get("AWS_REGION", "us-east-1")
+    session = boto3.Session(profile_name=profile, region_name=region)
     return session.resource("dynamodb").Table(ACCOUNTS_TABLE_NAME)
 
 
@@ -1446,8 +1447,7 @@ def _get_session_for_account(account_id: str | None) -> boto3.Session:
 @tracer.capture_method
 async def list_accounts() -> AccountListResponse:
     """List all registered bill-receiver accounts."""
-    loop = asyncio.get_event_loop()
-    accounts = await loop.run_in_executor(None, _list_accounts)
+    accounts = await _run_with_context(_list_accounts)
     return AccountListResponse(accounts=accounts)
 
 
@@ -1886,16 +1886,14 @@ def _create_cur_export(input: CreateCurExportInput) -> CreateCurExportResult:
 @tracer.capture_method
 async def cur_manager() -> CurManagerData:
     """List all CUR exports and identify billing groups without coverage."""
-    loop = asyncio.get_event_loop()
-    return await loop.run_in_executor(None, _fetch_cur_manager)
+    return await _run_with_context(_fetch_cur_manager)
 
 
 @app.post("/cur-manager/create")
 @tracer.capture_method
 async def create_cur_export(input: CreateCurExportInput) -> CreateCurExportResult:
     """Create a new CUR data export for a billing group."""
-    loop = asyncio.get_event_loop()
-    return await loop.run_in_executor(None, _create_cur_export, input)
+    return await _run_with_context(_create_cur_export, input)
 
 
 class DeleteCurExportInput(BaseModel):
@@ -1921,8 +1919,7 @@ def _delete_cur_export(input: DeleteCurExportInput) -> DeleteCurExportResult:
 @tracer.capture_method
 async def delete_cur_export(input: DeleteCurExportInput) -> DeleteCurExportResult:
     """Delete a CUR data export."""
-    loop = asyncio.get_event_loop()
-    return await loop.run_in_executor(None, _delete_cur_export, input)
+    return await _run_with_context(_delete_cur_export, input)
 
 
 class BulkCreateInput(BaseModel):
@@ -2369,16 +2366,14 @@ def _generate_customer_csv(billing_period: str, account_id: str | None) -> str:
 @tracer.capture_method
 async def customer_reports() -> CustomerReportsData:
     """List available billing periods and customer accounts from CUR via Athena."""
-    loop = asyncio.get_event_loop()
-    return await loop.run_in_executor(None, _list_customer_reports)
+    return await _run_with_context(_list_customer_reports)
 
 
 @app.get("/customer-reports/download")
 @tracer.capture_method
 async def download_customer_report(billing_period: str, account_id: str | None = None):
     """Download CUR data as CSV via Athena query, optionally filtered by customer account."""
-    loop = asyncio.get_event_loop()
-    s3_uri = await loop.run_in_executor(None, _generate_customer_csv, billing_period, account_id)
+    s3_uri = await _run_with_context(_generate_customer_csv, billing_period, account_id)
 
     # Stream the CSV from S3
     bucket = s3_uri.split("/")[2]

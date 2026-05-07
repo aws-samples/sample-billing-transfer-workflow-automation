@@ -57,7 +57,8 @@ export const AccountProvider = ({ children }: { children: ReactNode }) => {
     } finally {
       setLoading(false);
     }
-  }, [apiFetch]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const setSelectedAccount = useCallback((account: Account | null) => {
     setSelectedAccountState(account);

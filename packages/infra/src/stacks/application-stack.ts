@@ -284,6 +284,10 @@ export class ApplicationStack extends Stack {
     const taskDef = new ecs.FargateTaskDefinition(this, 'BillingApiTask', {
       cpu: 512,
       memoryLimitMiB: 1024,
+      taskRole: new iam.Role(this, 'BillingPortalTaskRole', {
+        roleName: 'BillingPortalTaskRole',
+        assumedBy: new iam.ServicePrincipal('ecs-tasks.amazonaws.com'),
+      }),
     });
 
     // Grant the task role scoped billing + Bedrock permissions

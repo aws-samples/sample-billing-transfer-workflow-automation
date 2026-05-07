@@ -25,7 +25,7 @@ Resources:
         Statement:
           - Effect: Allow
             Principal:
-              AWS: !Sub 'arn:aws:iam::${PortalAccountId}:root'
+              AWS: !Sub 'arn:aws:iam::${PortalAccountId}:role/BillingPortalTaskRole'
             Action: sts:AssumeRole
             Condition:
               StringEquals:

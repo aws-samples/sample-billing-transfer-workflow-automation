@@ -258,11 +258,11 @@ sudo su - ec2-user
 cd ~/wither-bills
 
 # Remove empty AWS_PROFILE (EC2 uses instance role automatically)
-sed -i '/^AWS_PROFILE=/d' .env
+node -e "const f='.env';let c=require('fs').readFileSync(f,'utf8');c=c.replace(/^AWS_PROFILE=.*\n?/gm,'');require('fs').writeFileSync(f,c)"
 
 pnpm install
 pnpm configure          # Accept defaults, leave AWS_PROFILE blank
-sed -i '/^AWS_PROFILE=/d' .env   # Remove if configure re-added it
+node -e "const f='.env';let c=require('fs').readFileSync(f,'utf8');c=c.replace(/^AWS_PROFILE=.*\n?/gm,'');require('fs').writeFileSync(f,c)"
 
 pnpm nx run-many --target build --all
 pnpm nx run @billing-partner-portal/infra:deploy

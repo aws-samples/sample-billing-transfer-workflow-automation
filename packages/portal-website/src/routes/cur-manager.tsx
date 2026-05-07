@@ -1,5 +1,5 @@
 import { useApiFetch } from '../hooks/useApiFetch';
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback, useRef } from 'react';
 import {
   ContentLayout,
   Header,
@@ -116,6 +116,13 @@ function CurManagerPage() {
   const [selectedMissing, setSelectedMissing] = useState<string[]>([]);
   const [deleting, setDeleting] = useState(false);
   const [filterText, setFilterText] = useState('');
+  const pollingRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (pollingRef.current) clearInterval(pollingRef.current);
+    };
+  }, []);
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
   const [visibleColumns, setVisibleColumns] = useState([
@@ -263,6 +270,10 @@ function CurManagerPage() {
       const result = await resp.json();
       flash(result.failed?.length ? 'warning' : 'success', result.message);
       fetchData();
+      // Start polling every 10s until page unmounts
+      if (!pollingRef.current) {
+        pollingRef.current = setInterval(fetchData, 10000);
+      }
     } catch (e: any) {
       flash('error', e.message);
     } finally {

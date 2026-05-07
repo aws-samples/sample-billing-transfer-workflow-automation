@@ -17,6 +17,7 @@ import * as ecr_assets from 'aws-cdk-lib/aws-ecr-assets';
 import * as elbv2 from 'aws-cdk-lib/aws-elasticloadbalancingv2';
 import * as logs from 'aws-cdk-lib/aws-logs';
 import * as apigateway from 'aws-cdk-lib/aws-apigateway';
+import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
 import * as url from 'url';
 import {
   PortalWebsite,
@@ -256,6 +257,19 @@ export class ApplicationStack extends Stack {
       natGateways: 1,
     });
 
+    // ── Account Registry (DynamoDB) ────────────────────────────────────────
+
+    const accountsTable = new dynamodb.Table(this, 'AccountRegistry', {
+      tableName: 'billing-portal-accounts',
+      partitionKey: { name: 'account_id', type: dynamodb.AttributeType.STRING },
+      billingMode: dynamodb.BillingMode.PAY_PER_REQUEST,
+      encryption: dynamodb.TableEncryption.AWS_MANAGED,
+      pointInTimeRecovery: true,
+      removalPolicy: RemovalPolicy.RETAIN,
+    });
+
+    // ── ECS Fargate ────────────────────────────────────────────────────────
+
     const cluster = new ecs.Cluster(this, 'BillingApiCluster', {
       vpc,
       containerInsightsV2: ecs.ContainerInsights.ENABLED,
@@ -353,6 +367,18 @@ export class ApplicationStack extends Stack {
       }),
     );
 
+    // DynamoDB access for account registry
+    accountsTable.grantReadWriteData(taskDef.taskRole);
+
+    // Cross-account assume role for multi-account billing operations
+    taskDef.taskRole.addToPrincipalPolicy(
+      new iam.PolicyStatement({
+        sid: 'AssumeTargetAccountRoles',
+        actions: ['sts:AssumeRole'],
+        resources: ['arn:aws:iam::*:role/BillingPortalCrossAccountRole'],
+      }),
+    );
+
     taskDef.addContainer('api', {
       image: ecs.ContainerImage.fromDockerImageAsset(image),
       logging: ecs.LogDrivers.awsLogs({
@@ -372,6 +398,7 @@ export class ApplicationStack extends Stack {
         BEDROCK_MODEL_ID: bedrockModelId,
         GLUE_CRAWLER_NAME: crawlerName,
         CUR_BUCKET_NAME: curBucket.bucketName,
+        ACCOUNTS_TABLE_NAME: accountsTable.tableName,
       },
       portMappings: [{ containerPort: 8000 }],
       healthCheck: {

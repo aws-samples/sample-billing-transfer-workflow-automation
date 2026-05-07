@@ -1,0 +1,155 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  Cross-account IAM role for the Billing Transfer Automation Portal.
+  Deploy this template in each bill-receiver account to allow the portal to manage billing operations.
+
+Parameters:
+  PortalAccountId:
+    Type: String
+    Description: AWS Account ID where the Billing Portal is deployed
+    AllowedPattern: '[0-9]{12}'
+    ConstraintDescription: Must be a 12-digit AWS account ID
+  ExternalId:
+    Type: String
+    Description: External ID for additional security (shared secret between portal and this account)
+    Default: billing-portal-cross-account
+    MinLength: 1
+
+Resources:
+  BillingPortalCrossAccountRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: BillingPortalCrossAccountRole
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              AWS: !Sub 'arn:aws:iam::${PortalAccountId}:root'
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                sts:ExternalId: !Ref ExternalId
+      Policies:
+        - PolicyName: BillingConductorAccess
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: BillingConductorReadWrite
+                Effect: Allow
+                Action:
+                  - billingconductor:List*
+                  - billingconductor:Get*
+                  - billingconductor:CreateCustomLineItem
+                  - billingconductor:UpdateCustomLineItem
+                  - billingconductor:DeleteCustomLineItem
+                  - billingconductor:BatchAssociateResourcesToCustomLineItem
+                  - billingconductor:BatchDisassociateResourcesFromCustomLineItem
+                Resource: '*'
+        - PolicyName: CostManagementAccess
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: CostExplorer
+                Effect: Allow
+                Action:
+                  - ce:Get*
+                  - ce:List*
+                  - ce:Describe*
+                Resource: '*'
+              - Sid: BillingViews
+                Effect: Allow
+                Action:
+                  - billing:ListBillingViews
+                  - billing:GetBillingView
+                Resource: '*'
+              - Sid: Budgets
+                Effect: Allow
+                Action:
+                  - budgets:Describe*
+                  - budgets:View*
+                Resource: '*'
+        - PolicyName: CurExportAccess
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: DataExports
+                Effect: Allow
+                Action:
+                  - bcm-data-exports:CreateExport
+                  - bcm-data-exports:DeleteExport
+                  - bcm-data-exports:GetExport
+                  - bcm-data-exports:ListExports
+                  - bcm-data-exports:UpdateExport
+                Resource: '*'
+              - Sid: LegacyCur
+                Effect: Allow
+                Action:
+                  - cur:PutReportDefinition
+                  - cur:DeleteReportDefinition
+                  - cur:DescribeReportDefinitions
+                Resource: '*'
+        - PolicyName: AthenaGlueAccess
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: Athena
+                Effect: Allow
+                Action:
+                  - athena:StartQueryExecution
+                  - athena:GetQueryExecution
+                  - athena:GetQueryResults
+                  - athena:ListWorkGroups
+                Resource: '*'
+              - Sid: Glue
+                Effect: Allow
+                Action:
+                  - glue:GetDatabase
+                  - glue:GetDatabases
+                  - glue:GetTable
+                  - glue:GetTables
+                  - glue:CreateCrawler
+                  - glue:StartCrawler
+                  - glue:GetCrawler
+                  - glue:UpdateCrawler
+                Resource: '*'
+        - PolicyName: S3CurDataAccess
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: S3ReadWrite
+                Effect: Allow
+                Action:
+                  - s3:GetObject
+                  - s3:PutObject
+                  - s3:ListBucket
+                  - s3:GetBucketLocation
+                Resource:
+                  - !Sub 'arn:aws:s3:::billing-portal-cur-data-${AWS::AccountId}-${AWS::Region}'
+                  - !Sub 'arn:aws:s3:::billing-portal-cur-data-${AWS::AccountId}-${AWS::Region}/*'
+                  - !Sub 'arn:aws:s3:::billing-portal-athena-results-${AWS::AccountId}-${AWS::Region}'
+                  - !Sub 'arn:aws:s3:::billing-portal-athena-results-${AWS::AccountId}-${AWS::Region}/*'
+              - Sid: S3ListAllBuckets
+                Effect: Allow
+                Action:
+                  - s3:ListAllMyBuckets
+                Resource: '*'
+              - Sid: S3ExistingCurBuckets
+                Effect: Allow
+                Action:
+                  - s3:GetObject
+                  - s3:ListBucket
+                  - s3:GetBucketLocation
+                Resource:
+                  - 'arn:aws:s3:::*-reseller-curs'
+                  - 'arn:aws:s3:::*-reseller-curs/*'
+                  - 'arn:aws:s3:::*-cur'
+                  - 'arn:aws:s3:::*-cur/*'
+
+Outputs:
+  RoleArn:
+    Description: ARN of the cross-account role — add this to the portal's account registry
+    Value: !GetAtt BillingPortalCrossAccountRole.Arn
+  ExternalId:
+    Description: External ID configured for this role
+    Value: !Ref ExternalId

@@ -1333,6 +1333,141 @@ def _boto_session():
     return boto3.Session(profile_name=profile, region_name=region)
 
 
+# ── Multi-Account Management ───────────────────────────────────────────────
+
+ACCOUNTS_TABLE_NAME = os.environ.get("ACCOUNTS_TABLE_NAME", "billing-portal-accounts")
+CROSS_ACCOUNT_ROLE_NAME = "BillingPortalCrossAccountRole"
+
+
+class AccountInfo(BaseModel):
+    account_id: str
+    account_name: str
+    role_arn: str = ""
+    external_id: str = "billing-portal-cross-account"
+    region: str = "us-east-1"
+    status: str = "active"
+
+
+class AccountListResponse(BaseModel):
+    accounts: list[AccountInfo]
+
+
+class AccountTestResult(BaseModel):
+    success: bool
+    message: str
+    account_id: str
+
+
+def _get_accounts_table():
+    session = _boto_session()
+    return session.resource("dynamodb").Table(ACCOUNTS_TABLE_NAME)
+
+
+def _list_accounts() -> list[AccountInfo]:
+    table = _get_accounts_table()
+    resp = table.scan()
+    return [AccountInfo(**item) for item in resp.get("Items", [])]
+
+
+def _get_assumed_session(account_id: str) -> boto3.Session:
+    """Assume role into a target bill-receiver account and return a session."""
+    accounts = _list_accounts()
+    account = next((a for a in accounts if a.account_id == account_id), None)
+    if not account:
+        raise ValueError(f"Account {account_id} not found in registry")
+
+    role_arn = account.role_arn or f"arn:aws:iam::{account_id}:role/{CROSS_ACCOUNT_ROLE_NAME}"
+    session = _boto_session()
+    sts = session.client("sts")
+    resp = sts.assume_role(
+        RoleArn=role_arn,
+        RoleSessionName=f"billing-portal-{account_id[:8]}",
+        ExternalId=account.external_id,
+        DurationSeconds=3600,
+    )
+    creds = resp["Credentials"]
+    return boto3.Session(
+        aws_access_key_id=creds["AccessKeyId"],
+        aws_secret_access_key=creds["SecretAccessKey"],
+        aws_session_token=creds["SessionToken"],
+        region_name=account.region,
+    )
+
+
+def _get_session_for_account(account_id: str | None) -> boto3.Session:
+    """Get a boto3 session — either assumed into target account or local."""
+    if account_id:
+        return _get_assumed_session(account_id)
+    return _boto_session()
+
+
+@app.get("/accounts")
+@tracer.capture_method
+async def list_accounts() -> AccountListResponse:
+    """List all registered bill-receiver accounts."""
+    loop = asyncio.get_event_loop()
+    accounts = await loop.run_in_executor(None, _list_accounts)
+    return AccountListResponse(accounts=accounts)
+
+
+class AddAccountInput(BaseModel):
+    account_id: str = Field(..., pattern=r"^[0-9]{12}$")
+    account_name: str = Field(..., min_length=1, max_length=128)
+    role_arn: str = ""
+    external_id: str = "billing-portal-cross-account"
+    region: str = "us-east-1"
+
+
+@app.post("/accounts")
+@tracer.capture_method
+async def add_account(input: AddAccountInput) -> AccountInfo:
+    """Register a new bill-receiver account."""
+    table = _get_accounts_table()
+    item = {
+        "account_id": input.account_id,
+        "account_name": input.account_name,
+        "role_arn": input.role_arn or f"arn:aws:iam::{input.account_id}:role/{CROSS_ACCOUNT_ROLE_NAME}",
+        "external_id": input.external_id,
+        "region": input.region,
+        "status": "active",
+    }
+    table.put_item(Item=item)
+    return AccountInfo(**item)
+
+
+@app.delete("/accounts/{account_id}")
+@tracer.capture_method
+async def remove_account(account_id: str) -> dict:
+    """Remove a bill-receiver account from the registry."""
+    table = _get_accounts_table()
+    table.delete_item(Key={"account_id": account_id})
+    return {"success": True, "message": f"Account {account_id} removed"}
+
+
+@app.post("/accounts/{account_id}/test")
+@tracer.capture_method
+async def test_account_connection(account_id: str) -> AccountTestResult:
+    """Test connectivity to a target account by assuming the cross-account role."""
+    try:
+        session = _get_assumed_session(account_id)
+        sts = session.client("sts")
+        identity = sts.get_caller_identity()
+        return AccountTestResult(
+            success=True,
+            message=f"Connected as {identity['Arn']}",
+            account_id=account_id,
+        )
+    except Exception as e:
+        return AccountTestResult(
+            success=False,
+            message=f"Connection failed: {str(e)}",
+            account_id=account_id,
+        )
+
+
+# ── End Multi-Account Management ───────────────────────────────────────────
+
+
 class CurExportInfo(BaseModel):
     export_name: str
     export_arn: str | None = None

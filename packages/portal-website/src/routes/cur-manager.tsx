@@ -60,7 +60,15 @@ const COLUMN_DEFS = [
     id: 'status',
     header: 'Status',
     cell: (e: CurExportInfo) => (
-      <StatusIndicator type={e.status === 'HEALTHY' ? 'success' : e.status === 'IN_PROGRESS' ? 'in-progress' : 'error'}>
+      <StatusIndicator
+        type={
+          e.status === 'HEALTHY'
+            ? 'success'
+            : e.status === 'IN_PROGRESS'
+              ? 'in-progress'
+              : 'error'
+        }
+      >
         {e.status === 'IN_PROGRESS' ? 'In Progress' : e.status}
       </StatusIndicator>
     ),
@@ -253,7 +261,10 @@ function CurManagerPage() {
   };
 
   const handleBulkCreate = async () => {
-    const toCreate = selectedMissing.length > 0 ? selectedMissing : data?.billingGroupsWithoutCur || [];
+    const toCreate =
+      selectedMissing.length > 0
+        ? selectedMissing
+        : data?.billingGroupsWithoutCur || [];
     if (toCreate.length === 0) return;
     setBulkCreating(true);
     try {

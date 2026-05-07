@@ -1,5 +1,6 @@
 import asyncio
 import contextlib
+import contextvars
 import json as json_mod
 import logging
 import os
@@ -12,6 +13,7 @@ from datetime import datetime, timedelta
 import boto3
 import uvicorn
 from dotenv import load_dotenv
+from fastapi import Request
 from fastapi.responses import StreamingResponse as RawStreamingResponse
 from pydantic import BaseModel, Field
 
@@ -21,41 +23,20 @@ load_dotenv()
 
 logger = logging.getLogger(__name__)
 
-# Account context for multi-account switching
-import contextvars  # noqa: E402
+# Account context — contextvar set explicitly per-thread in _run_with_context
 _current_account_id: contextvars.ContextVar[str | None] = contextvars.ContextVar("_current_account_id", default=None)
-_request_account_id: str | None = None
 
 
-def _set_request_account(account_id: str | None):
-    """Called by init.py CORS middleware before call_next."""
-    global _request_account_id
-    _request_account_id = account_id if account_id else None
+def _account_from_request(request: Request) -> str | None:
+    """Extract account_id from request header."""
+    return request.headers.get("x-account-id") or None
 
 
-async def _run_with_context(fn, *args):
-    """Run a sync function in executor while preserving the account context."""
-    acct_id = _request_account_id
+async def _run_with_context(account_id: str | None, fn, *args):
+    """Run fn in executor with account_id set in thread-local contextvar."""
 
     def _wrapper():
-        token = _current_account_id.set(acct_id)
-        try:
-            return fn(*args)
-        finally:
-            _current_account_id.reset(token)
-
-    loop = asyncio.get_event_loop()
-    return await loop.run_in_executor(None, _wrapper)
-
-
-async def _run_with_context(fn, *args):
-    """Run a sync function in executor while preserving the account context."""
-    # Capture the account_id NOW (in the async context) before handing to thread
-    acct_id = _current_account_id.get()
-
-    def _wrapper():
-        # Explicitly set the contextvar in the new thread
-        token = _current_account_id.set(acct_id)
+        token = _current_account_id.set(account_id)
         try:
             return fn(*args)
         finally:
@@ -766,30 +747,30 @@ def _fetch_finops() -> FinOpsData:
 
 @app.get("/dashboard")
 @tracer.capture_method
-async def dashboard() -> DashboardData:
+async def dashboard(request: Request) -> DashboardData:
     """Fetch key billing metrics for the home page dashboard."""
-    return await _run_with_context(_fetch_dashboard)
+    return await _run_with_context(_account_from_request(request), _fetch_dashboard)
 
 
 @app.get("/transfer-dashboard")
 @tracer.capture_method
-async def transfer_dashboard() -> TransferDashboardData:
+async def transfer_dashboard(request: Request) -> TransferDashboardData:
     """Fetch billing transfer overview with per-account margin analysis."""
-    return await _run_with_context(_fetch_transfer_dashboard)
+    return await _run_with_context(_account_from_request(request), _fetch_transfer_dashboard)
 
 
 @app.get("/billing-conductor")
 @tracer.capture_method
-async def billing_conductor() -> BillingConductorData:
+async def billing_conductor(request: Request) -> BillingConductorData:
     """Fetch pricing plans, rules, and custom line items from Billing Conductor."""
-    return await _run_with_context(_fetch_billing_conductor)
+    return await _run_with_context(_account_from_request(request), _fetch_billing_conductor)
 
 
 @app.get("/finops")
 @tracer.capture_method
-async def finops() -> FinOpsData:
+async def finops(request: Request) -> FinOpsData:
     """Fetch financial operations data: usage breakdown, margin history, budgets, credits, anomalies."""
-    return await _run_with_context(_fetch_finops)
+    return await _run_with_context(_account_from_request(request), _fetch_finops)
 
 
 @app.get("/echo")
@@ -1048,9 +1029,9 @@ def _fetch_gap_analysis() -> GapAnalysisData:
 
 @app.get("/gap-analysis")
 @tracer.capture_method
-async def gap_analysis(demo: bool = False) -> GapAnalysisData:
+async def gap_analysis(request: Request, demo: bool = False) -> GapAnalysisData:
     """Detect pro forma gaps. Pass ?demo=true to inject simulated gaps for testing."""
-    data = await _run_with_context(_fetch_gap_analysis)
+    data = await _run_with_context(_account_from_request(request), _fetch_gap_analysis)
     if demo:
         # Inject simulated gaps for demo/testing
         for bg in data.billing_groups:
@@ -1164,9 +1145,9 @@ def _apply_all_clis(input: ApplyAllClisInput) -> ApplyAllClisResult:
 
 @app.post("/gap-analysis/apply")
 @tracer.capture_method
-async def apply_clis(input: ApplyAllClisInput) -> ApplyAllClisResult:
+async def apply_clis(request: Request, input: ApplyAllClisInput) -> ApplyAllClisResult:
     """Create custom line items in Billing Conductor to close pro forma gaps."""
-    return await _run_with_context(_apply_all_clis, input)
+    return await _run_with_context(_account_from_request(request), _apply_all_clis, input)
 
 
 # ── Reseller Commission ─────────────────────────────────────────────────────
@@ -1213,9 +1194,9 @@ def _apply_commission(items: list[CommissionInput]) -> CommissionResult:
 
 @app.post("/commission/apply")
 @tracer.capture_method
-async def apply_commission(items: list[CommissionInput]) -> CommissionResult:
+async def apply_commission(request: Request, items: list[CommissionInput]) -> CommissionResult:
     """Create percentage-based FEE CLIs as reseller commission."""
-    return await _run_with_context(_apply_commission, items)
+    return await _run_with_context(_account_from_request(request), _apply_commission, items)
 
 
 # ── Credit Tracker ───────────────────────────────────────────────────────────
@@ -1336,9 +1317,9 @@ def _fetch_credit_tracker() -> CreditTrackerData:
 
 @app.get("/credit-tracker")
 @tracer.capture_method
-async def credit_tracker(demo: bool = False) -> CreditTrackerData:
+async def credit_tracker(request: Request, demo: bool = False) -> CreditTrackerData:
     """Per-billing-group credit visibility and CLI modeling status. Pass ?demo=true for simulated MAP credits."""
-    data = await _run_with_context(_fetch_credit_tracker)
+    data = await _run_with_context(_account_from_request(request), _fetch_credit_tracker)
     if demo:
         total_credits = 0.0
         total_modeled = 0.0
@@ -1461,9 +1442,9 @@ def _get_session_for_account(account_id: str | None) -> boto3.Session:
 
 @app.get("/accounts")
 @tracer.capture_method
-async def list_accounts() -> AccountListResponse:
+async def list_accounts(request: Request) -> AccountListResponse:
     """List all registered bill-receiver accounts."""
-    accounts = await _run_with_context(_list_accounts)
+    accounts = await _run_with_context(_account_from_request(request), _list_accounts)
     return AccountListResponse(accounts=accounts)
 
 
@@ -1900,16 +1881,16 @@ def _create_cur_export(input: CreateCurExportInput) -> CreateCurExportResult:
 
 @app.get("/cur-manager")
 @tracer.capture_method
-async def cur_manager() -> CurManagerData:
+async def cur_manager(request: Request) -> CurManagerData:
     """List all CUR exports and identify billing groups without coverage."""
-    return await _run_with_context(_fetch_cur_manager)
+    return await _run_with_context(_account_from_request(request), _fetch_cur_manager)
 
 
 @app.post("/cur-manager/create")
 @tracer.capture_method
-async def create_cur_export(input: CreateCurExportInput) -> CreateCurExportResult:
+async def create_cur_export(request: Request, input: CreateCurExportInput) -> CreateCurExportResult:
     """Create a new CUR data export for a billing group."""
-    return await _run_with_context(_create_cur_export, input)
+    return await _run_with_context(_account_from_request(request), _create_cur_export, input)
 
 
 class DeleteCurExportInput(BaseModel):
@@ -1933,9 +1914,9 @@ def _delete_cur_export(input: DeleteCurExportInput) -> DeleteCurExportResult:
 
 @app.post("/cur-manager/delete")
 @tracer.capture_method
-async def delete_cur_export(input: DeleteCurExportInput) -> DeleteCurExportResult:
+async def delete_cur_export(request: Request, input: DeleteCurExportInput) -> DeleteCurExportResult:
     """Delete a CUR data export."""
-    return await _run_with_context(_delete_cur_export, input)
+    return await _run_with_context(_account_from_request(request), _delete_cur_export, input)
 
 
 class BulkCreateInput(BaseModel):
@@ -2064,15 +2045,20 @@ def _bulk_create_missing(input: BulkCreateInput) -> BulkCreateResult:
 
 @app.post("/cur-manager/create-all-missing")
 @tracer.capture_method
-async def bulk_create_missing(input: BulkCreateInput) -> BulkCreateResult:
+async def bulk_create_missing(request: Request, input: BulkCreateInput) -> BulkCreateResult:
     """Create CUR exports in background — returns immediately."""
     import threading
 
+    account_id = _account_from_request(request)
+
     def _run_in_background():
+        token = _current_account_id.set(account_id)
         try:
             _bulk_create_missing(input)
         except Exception as e:
             logger.error(f"Background bulk create failed: {e}")
+        finally:
+            _current_account_id.reset(token)
 
     threading.Thread(target=_run_in_background, daemon=True).start()
     count = len(input.billing_groups) if input.billing_groups else 0
@@ -2093,33 +2079,39 @@ class CrawlerStatus(BaseModel):
 
 @app.post("/cur-manager/run-crawler")
 @tracer.capture_method
-async def run_crawler() -> CrawlerStatus:
+async def run_crawler(request: Request) -> CrawlerStatus:
     """Auto-discover all CUR S3 paths, update crawler targets, then start the crawler."""
-    glue_client = _boto_session().client("glue")
-    try:
-        s3_targets = _discover_cur_s3_targets()
-        if s3_targets:
-            glue_client.update_crawler(
-                Name=GLUE_CRAWLER_NAME,
-                Targets={"S3Targets": [{"Path": p} for p in s3_targets]},
-            )
-            logger.info(f"Updated crawler with {len(s3_targets)} S3 targets")
+    account_id = _account_from_request(request)
 
-        resp = glue_client.get_crawler(Name=GLUE_CRAWLER_NAME)
-        state = resp["Crawler"]["State"]
-        if state == "RUNNING":
+    def _do():
+        glue_client = _boto_session().client("glue")
+        try:
+            s3_targets = _discover_cur_s3_targets()
+            if s3_targets:
+                glue_client.update_crawler(
+                    Name=GLUE_CRAWLER_NAME,
+                    Targets={"S3Targets": [{"Path": p} for p in s3_targets]},
+                )
+                logger.info(f"Updated crawler with {len(s3_targets)} S3 targets")
+
+            resp = glue_client.get_crawler(Name=GLUE_CRAWLER_NAME)
+            state = resp["Crawler"]["State"]
+            if state == "RUNNING":
+                return CrawlerStatus(status="ALREADY_RUNNING", message="Crawler is already running.")
+            glue_client.start_crawler(Name=GLUE_CRAWLER_NAME)
+            return CrawlerStatus(
+                status="STARTED",
+                message=f"Crawler started with {len(s3_targets)} S3 target(s)."
+                " Table will be available in a few minutes.",
+            )
+        except glue_client.exceptions.EntityNotFoundException:
+            return CrawlerStatus(
+                status="NOT_FOUND", message=f"Crawler '{GLUE_CRAWLER_NAME}' not found. Deploy infrastructure first."
+            )
+        except glue_client.exceptions.CrawlerRunningException:
             return CrawlerStatus(status="ALREADY_RUNNING", message="Crawler is already running.")
-        glue_client.start_crawler(Name=GLUE_CRAWLER_NAME)
-        return CrawlerStatus(
-            status="STARTED",
-            message=f"Crawler started with {len(s3_targets)} S3 target(s). Table will be available in a few minutes.",
-        )
-    except glue_client.exceptions.EntityNotFoundException:
-        return CrawlerStatus(
-            status="NOT_FOUND", message=f"Crawler '{GLUE_CRAWLER_NAME}' not found. Deploy infrastructure first."
-        )
-    except glue_client.exceptions.CrawlerRunningException:
-        return CrawlerStatus(status="ALREADY_RUNNING", message="Crawler is already running.")
+
+    return await _run_with_context(account_id, _do)
 
 
 def _discover_cur_s3_targets() -> list[str]:
@@ -2380,16 +2372,16 @@ def _generate_customer_csv(billing_period: str, account_id: str | None) -> str:
 
 @app.get("/customer-reports")
 @tracer.capture_method
-async def customer_reports() -> CustomerReportsData:
+async def customer_reports(request: Request) -> CustomerReportsData:
     """List available billing periods and customer accounts from CUR via Athena."""
-    return await _run_with_context(_list_customer_reports)
+    return await _run_with_context(_account_from_request(request), _list_customer_reports)
 
 
 @app.get("/customer-reports/download")
 @tracer.capture_method
-async def download_customer_report(billing_period: str, account_id: str | None = None):
+async def download_customer_report(request: Request, billing_period: str, account_id: str | None = None):
     """Download CUR data as CSV via Athena query, optionally filtered by customer account."""
-    s3_uri = await _run_with_context(_generate_customer_csv, billing_period, account_id)
+    s3_uri = await _run_with_context(_account_from_request(request), _generate_customer_csv, billing_period, account_id)
 
     # Stream the CSV from S3
     bucket = s3_uri.split("/")[2]

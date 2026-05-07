@@ -212,13 +212,16 @@ def _cached(key: str, fn, ttl: int = _CACHE_TTL):
     """Return cached value if fresh, otherwise call fn() and cache the result."""
     import time
 
+    # Include current account in cache key for multi-account isolation
+    account_id = _current_account_id.get() or "local"
+    cache_key = f"{account_id}:{key}"
     now = time.time()
     with _cache_lock:
-        if key in _cache and now - _cache[key][0] < ttl:
-            return _cache[key][1]
+        if cache_key in _cache and now - _cache[cache_key][0] < ttl:
+            return _cache[cache_key][1]
     value = fn()
     with _cache_lock:
-        _cache[key] = (now, value)
+        _cache[cache_key] = (now, value)
     return value
 
 

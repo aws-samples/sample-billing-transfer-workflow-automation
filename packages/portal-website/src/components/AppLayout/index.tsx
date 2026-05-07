@@ -91,15 +91,17 @@ const AppLayout: React.FC<React.PropsWithChildren> = ({ children }) => {
               iconName: 'share',
               onItemClick: (e) => {
                 const acct = accounts.find((a) => a.account_id === e.detail.id);
-                if (acct) setSelectedAccount(acct);
+                if (acct && acct.account_id !== selectedAccount?.account_id) {
+                  setSelectedAccount(acct);
+                  window.location.reload();
+                }
               },
               items: accounts.map((a) => ({
                 id: a.account_id,
                 text: `${a.account_name} (${a.account_id})`,
-                iconName:
-                  a.account_id === selectedAccount?.account_id
-                    ? 'status-positive'
-                    : undefined,
+                ...(a.account_id === selectedAccount?.account_id && {
+                  iconName: 'status-positive' as const,
+                }),
               })),
             },
             {

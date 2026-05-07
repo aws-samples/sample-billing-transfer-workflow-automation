@@ -26,27 +26,62 @@ import contextvars  # noqa: E402
 
 _current_account_id: contextvars.ContextVar[str | None] = contextvars.ContextVar("_current_account_id", default=None)
 
-# Middleware to set account context from X-Account-Id header or account_id query param
+# Account context - simple module-level variable (Fargate is single-request)
+import contextvars  # noqa: E402
+_current_account_id: contextvars.ContextVar[str | None] = contextvars.ContextVar("_current_account_id", default=None)
+
+# Use a simple global as fallback since BaseHTTPMiddleware runs in a separate task
+_request_account_id: str | None = None
+
+# Middleware to set account context from X-Account-Id header
 from starlette.requests import Request as StarletteRequest  # noqa: E402
 
 
 @app.middleware("http")
 async def account_context_middleware(request: StarletteRequest, call_next):
     """Set the current account context from request header or query param."""
+    global _request_account_id
     account_id = request.headers.get("x-account-id") or request.query_params.get("account_id")
-    token = _current_account_id.set(account_id if account_id else None)
+    _request_account_id = account_id if account_id else None
+    _current_account_id.set(_request_account_id)
     try:
         response = await call_next(request)
         return response
     finally:
-        _current_account_id.reset(token)
+        _request_account_id = None
+        _current_account_id.set(None)
 
 
 async def _run_with_context(fn, *args):
     """Run a sync function in executor while preserving the account context."""
-    ctx = contextvars.copy_context()
+    acct_id = _request_account_id  # Read from global (set by middleware)
+
+    def _wrapper():
+        token = _current_account_id.set(acct_id)
+        try:
+            return fn(*args)
+        finally:
+            _current_account_id.reset(token)
+
     loop = asyncio.get_event_loop()
-    return await loop.run_in_executor(None, ctx.run, fn, *args)
+    return await loop.run_in_executor(None, _wrapper)
+
+
+async def _run_with_context(fn, *args):
+    """Run a sync function in executor while preserving the account context."""
+    # Capture the account_id NOW (in the async context) before handing to thread
+    acct_id = _current_account_id.get()
+
+    def _wrapper():
+        # Explicitly set the contextvar in the new thread
+        token = _current_account_id.set(acct_id)
+        try:
+            return fn(*args)
+        finally:
+            _current_account_id.reset(token)
+
+    loop = asyncio.get_event_loop()
+    return await loop.run_in_executor(None, _wrapper)
 
 
 class EchoOutput(BaseModel):

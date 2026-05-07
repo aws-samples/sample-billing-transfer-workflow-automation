@@ -21,40 +21,21 @@ load_dotenv()
 
 logger = logging.getLogger(__name__)
 
-# Thread-safe context for current account (used by _boto_session)
-import contextvars  # noqa: E402
-
-_current_account_id: contextvars.ContextVar[str | None] = contextvars.ContextVar("_current_account_id", default=None)
-
-# Account context - simple module-level variable (Fargate is single-request)
+# Account context for multi-account switching
 import contextvars  # noqa: E402
 _current_account_id: contextvars.ContextVar[str | None] = contextvars.ContextVar("_current_account_id", default=None)
-
-# Use a simple global as fallback since BaseHTTPMiddleware runs in a separate task
 _request_account_id: str | None = None
 
-# Middleware to set account context from X-Account-Id header
-from starlette.requests import Request as StarletteRequest  # noqa: E402
 
-
-@app.middleware("http")
-async def account_context_middleware(request: StarletteRequest, call_next):
-    """Set the current account context from request header or query param."""
+def _set_request_account(account_id: str | None):
+    """Called by init.py CORS middleware before call_next."""
     global _request_account_id
-    account_id = request.headers.get("x-account-id") or request.query_params.get("account_id")
     _request_account_id = account_id if account_id else None
-    _current_account_id.set(_request_account_id)
-    try:
-        response = await call_next(request)
-        return response
-    finally:
-        _request_account_id = None
-        _current_account_id.set(None)
 
 
 async def _run_with_context(fn, *args):
     """Run a sync function in executor while preserving the account context."""
-    acct_id = _request_account_id  # Read from global (set by middleware)
+    acct_id = _request_account_id
 
     def _wrapper():
         token = _current_account_id.set(acct_id)

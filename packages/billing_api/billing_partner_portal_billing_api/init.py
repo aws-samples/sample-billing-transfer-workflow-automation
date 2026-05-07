@@ -89,6 +89,11 @@ async def cors_middleware(request: Request, call_next):
     if allowed_origins and not is_localhost:
         cors_origin = origin if is_allowed_origin else allowed_origins[0]
 
+    # Set account context for multi-account switching (read by main.py _run_with_context)
+    from .main import _set_request_account
+    account_id = request.headers.get("x-account-id") or request.query_params.get("account_id")
+    _set_request_account(account_id)
+
     if request.method == "OPTIONS":
         response = Response(status_code=204)
     else:

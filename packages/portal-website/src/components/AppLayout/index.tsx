@@ -3,6 +3,7 @@ import * as React from 'react';
 import { createContext, useCallback, useState } from 'react';
 import Config from '../../config';
 import ChatWidget from '../ChatWidget';
+import { useAccountContext } from '../../context/AccountContext';
 
 import { SideNavigation, TopNavigation } from '@cloudscape-design/components';
 import CloudscapeAppLayout, {
@@ -32,6 +33,7 @@ export const AppLayoutContext = createContext({
  */
 const AppLayout: React.FC<React.PropsWithChildren> = ({ children }) => {
   const { user, removeUser, signoutRedirect, clearStaleState } = useAuth();
+  const { accounts, selectedAccount, setSelectedAccount } = useAccountContext();
   const appLayout = React.useRef<AppLayoutProps.Ref>(null);
   const [appLayoutProps, setAppLayoutProps] = useState<AppLayoutProps>({});
   const setAppLayoutPropsSafe = useCallback(
@@ -81,6 +83,25 @@ const AppLayout: React.FC<React.PropsWithChildren> = ({ children }) => {
             },
           }}
           utilities={[
+            {
+              type: 'menu-dropdown',
+              text: selectedAccount
+                ? `${selectedAccount.account_name}`
+                : 'No account',
+              iconName: 'share',
+              onItemClick: (e) => {
+                const acct = accounts.find((a) => a.account_id === e.detail.id);
+                if (acct) setSelectedAccount(acct);
+              },
+              items: accounts.map((a) => ({
+                id: a.account_id,
+                text: `${a.account_name} (${a.account_id})`,
+                iconName:
+                  a.account_id === selectedAccount?.account_id
+                    ? 'status-positive'
+                    : undefined,
+              })),
+            },
             {
               type: 'menu-dropdown',
               text: `${user?.profile?.['cognito:username']}`,

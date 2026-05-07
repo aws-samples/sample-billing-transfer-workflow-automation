@@ -25,6 +25,11 @@ export function useApiFetch() {
     if (init?.body && !headers['Content-Type']) {
       headers['Content-Type'] = 'application/json';
     }
+    // Include selected account for cross-account operations
+    const accountId = localStorage.getItem('billing-portal-selected-account');
+    if (accountId) {
+      headers['X-Account-Id'] = accountId;
+    }
     return fetch(`${apiBase}${path}`, { ...init, headers });
   };
 

@@ -4,6 +4,7 @@ import { useAuth } from 'react-oidc-context';
 import CognitoAuth from './components/CognitoAuth';
 import { useRuntimeConfig } from './hooks/useRuntimeConfig';
 import RuntimeConfigProvider from './components/RuntimeConfig';
+import { AccountProvider } from './context/AccountContext';
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { I18nProvider } from '@cloudscape-design/components/i18n';
@@ -45,11 +46,13 @@ root &&
       <I18nProvider locale="en" messages={[messages]}>
         <RuntimeConfigProvider>
           <CognitoAuth>
-            <QueryClientProvider>
-              <BillingApiProvider>
-                <App />
-              </BillingApiProvider>
-            </QueryClientProvider>
+            <AccountProvider>
+              <QueryClientProvider>
+                <BillingApiProvider>
+                  <App />
+                </BillingApiProvider>
+              </QueryClientProvider>
+            </AccountProvider>
           </CognitoAuth>
         </RuntimeConfigProvider>
       </I18nProvider>

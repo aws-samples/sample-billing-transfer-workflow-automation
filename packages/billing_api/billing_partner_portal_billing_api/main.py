@@ -1839,9 +1839,22 @@ def _bulk_create_missing(input: BulkCreateInput) -> BulkCreateResult:
 @app.post("/cur-manager/create-all-missing")
 @tracer.capture_method
 async def bulk_create_missing(input: BulkCreateInput) -> BulkCreateResult:
-    """Create CUR exports for all billing groups that don't have coverage."""
-    loop = asyncio.get_event_loop()
-    return await loop.run_in_executor(None, _bulk_create_missing, input)
+    """Create CUR exports in background — returns immediately."""
+    import threading
+
+    def _run_in_background():
+        try:
+            _bulk_create_missing(input)
+        except Exception as e:
+            logger.error(f"Background bulk create failed: {e}")
+
+    threading.Thread(target=_run_in_background, daemon=True).start()
+    count = len(input.billing_groups) if input.billing_groups else 0
+    return BulkCreateResult(
+        created=[],
+        failed=[],
+        message=f"Creating exports for {count} billing group(s) in background. Refresh in a minute to see results.",
+    )
 
 
 GLUE_CRAWLER_NAME = os.environ.get("GLUE_CRAWLER_NAME", "billing-portal-cur-crawler")

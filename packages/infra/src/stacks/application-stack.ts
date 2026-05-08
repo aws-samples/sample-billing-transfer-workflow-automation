@@ -263,7 +263,7 @@ export class ApplicationStack extends Stack {
       tableName: 'billing-portal-accounts',
       partitionKey: { name: 'account_id', type: dynamodb.AttributeType.STRING },
       billingMode: dynamodb.BillingMode.PAY_PER_REQUEST,
-      encryption: dynamodb.TableEncryption.AWS_MANAGED,
+      encryption: dynamodb.TableEncryption.CUSTOMER_MANAGED,
       pointInTimeRecovery: true,
       removalPolicy: RemovalPolicy.RETAIN,
     });

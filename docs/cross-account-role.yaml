@@ -99,25 +99,27 @@ Resources:
                   - athena:StartQueryExecution
                   - athena:GetQueryExecution
                   - athena:GetQueryResults
-                  - athena:ListWorkGroups
-                Resource: '*'
+                Resource:
+                  - !Sub 'arn:aws:athena:${AWS::Region}:${AWS::AccountId}:workgroup/primary'
               - Sid: Glue
                 Effect: Allow
                 Action:
                   - glue:GetDatabase
-                  - glue:GetDatabases
                   - glue:GetTable
                   - glue:GetTables
-                  - glue:CreateCrawler
-                  - glue:StartCrawler
                   - glue:GetCrawler
+                  - glue:StartCrawler
                   - glue:UpdateCrawler
-                Resource: '*'
+                Resource:
+                  - !Sub 'arn:aws:glue:${AWS::Region}:${AWS::AccountId}:catalog'
+                  - !Sub 'arn:aws:glue:${AWS::Region}:${AWS::AccountId}:database/billing_portal_cur'
+                  - !Sub 'arn:aws:glue:${AWS::Region}:${AWS::AccountId}:table/billing_portal_cur/*'
+                  - !Sub 'arn:aws:glue:${AWS::Region}:${AWS::AccountId}:crawler/billing-portal-*'
         - PolicyName: S3CurDataAccess
           PolicyDocument:
             Version: '2012-10-17'
             Statement:
-              - Sid: S3ReadWrite
+              - Sid: S3CurBuckets
                 Effect: Allow
                 Action:
                   - s3:GetObject
@@ -127,24 +129,16 @@ Resources:
                 Resource:
                   - !Sub 'arn:aws:s3:::billing-portal-cur-data-${AWS::AccountId}-${AWS::Region}'
                   - !Sub 'arn:aws:s3:::billing-portal-cur-data-${AWS::AccountId}-${AWS::Region}/*'
-                  - !Sub 'arn:aws:s3:::billing-portal-athena-results-${AWS::AccountId}-${AWS::Region}'
-                  - !Sub 'arn:aws:s3:::billing-portal-athena-results-${AWS::AccountId}-${AWS::Region}/*'
-              - Sid: S3ListAllBuckets
-                Effect: Allow
-                Action:
-                  - s3:ListAllMyBuckets
-                Resource: '*'
-              - Sid: S3ExistingCurBuckets
+              - Sid: S3AthenaResults
                 Effect: Allow
                 Action:
                   - s3:GetObject
+                  - s3:PutObject
                   - s3:ListBucket
                   - s3:GetBucketLocation
                 Resource:
-                  - 'arn:aws:s3:::*-reseller-curs'
-                  - 'arn:aws:s3:::*-reseller-curs/*'
-                  - 'arn:aws:s3:::*-cur'
-                  - 'arn:aws:s3:::*-cur/*'
+                  - !Sub 'arn:aws:s3:::billing-portal-athena-results-${AWS::AccountId}-${AWS::Region}'
+                  - !Sub 'arn:aws:s3:::billing-portal-athena-results-${AWS::AccountId}-${AWS::Region}/*'
 
 Outputs:
   RoleArn:

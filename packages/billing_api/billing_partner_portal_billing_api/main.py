@@ -1473,13 +1473,18 @@ async def add_account(input: AddAccountInput) -> AccountInfo:
     return AccountInfo(**item)
 
 
+class RemoveAccountResult(BaseModel):
+    success: bool
+    message: str
+
+
 @app.delete("/accounts/{account_id}")
 @tracer.capture_method
-async def remove_account(account_id: str) -> dict:
+async def remove_account(account_id: str) -> RemoveAccountResult:
     """Remove a bill-receiver account from the registry."""
     table = _get_accounts_table()
     table.delete_item(Key={"account_id": account_id})
-    return {"success": True, "message": f"Account {account_id} removed"}
+    return RemoveAccountResult(success=True, message=f"Account {account_id} removed")
 
 
 @app.post("/accounts/{account_id}/test")

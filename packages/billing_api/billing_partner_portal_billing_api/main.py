@@ -1,7 +1,5 @@
 import asyncio
-import contextlib
 import contextvars
-import json as json_mod
 import logging
 import os
 import threading
@@ -92,118 +90,6 @@ class DashboardData(BaseModel):
     account_count: int
 
 
-def _mcp_env():
-    """Minimal env vars for the MCP subprocess — only what it needs."""
-    env = {
-        "FASTMCP_LOG_LEVEL": "ERROR",
-        "AWS_REGION": os.environ.get("AWS_REGION", "us-east-1"),
-        "HOME": os.environ.get("HOME", ""),
-        "PATH": os.environ.get("PATH", ""),
-    }
-    # Pass profile only if explicitly set (local dev); in Fargate, use task role
-    profile = os.environ.get("AWS_PROFILE")
-    if profile:
-        env["AWS_PROFILE"] = profile
-    # Pass explicit credentials if present (Fargate task role via ECS credential provider)
-    for key in (
-        "AWS_ACCESS_KEY_ID",
-        "AWS_SECRET_ACCESS_KEY",
-        "AWS_SESSION_TOKEN",
-        "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI",
-    ):
-        val = os.environ.get(key, "")
-        if val:
-            env[key] = val
-    return env
-
-
-def _mcp_text(result) -> str:
-    """Extract text from MCP tool result."""
-    # MCPToolResult has a 'content' list of dicts with 'text' keys
-    if hasattr(result, "content"):
-        content = result.content
-        if isinstance(content, list) and content:
-            first = content[0]
-            if hasattr(first, "text"):
-                return first.text
-            if isinstance(first, dict):
-                return first.get("text", "{}")
-    if isinstance(result, dict):
-        content = result.get("content", [{}])
-        if isinstance(content, list) and content:
-            return content[0].get("text", "{}")
-    return str(result)
-
-
-# ---------------------------------------------------------------------------
-# Persistent MCP client singleton — avoids subprocess cold-start per request
-# ---------------------------------------------------------------------------
-_mcp_client = None
-_mcp_lock = threading.Lock()
-
-MCP_SERVER_VERSION = os.environ.get("MCP_SERVER_VERSION", "")
-MCP_TIMEOUT_SECONDS = int(os.environ.get("MCP_TIMEOUT_SECONDS", "30"))
-
-
-def _get_mcp_client():
-    """Return a long-lived MCP client, creating it on first use."""
-    global _mcp_client
-    if _mcp_client is not None:
-        return _mcp_client
-    with _mcp_lock:
-        if _mcp_client is not None:
-            return _mcp_client
-        from mcp.client.stdio import StdioServerParameters, stdio_client
-        from strands.tools.mcp.mcp_client import MCPClient
-
-        def transport():
-            args = ["awslabs.billing-cost-management-mcp-server"]
-            if MCP_SERVER_VERSION:
-                args = [f"awslabs.billing-cost-management-mcp-server@{MCP_SERVER_VERSION}"]
-            return stdio_client(
-                server=StdioServerParameters(
-                    command="uvx",
-                    args=args,
-                    env=_mcp_env(),
-                ),
-            )
-
-        client = MCPClient(transport)
-        client.__enter__()
-        _mcp_client = client
-        return _mcp_client
-
-
-def _reset_mcp_client():
-    """Close and reset the MCP client (e.g. on error)."""
-    global _mcp_client
-    with _mcp_lock:
-        if _mcp_client is not None:
-            with contextlib.suppress(Exception):
-                _mcp_client.__exit__(None, None, None)
-            _mcp_client = None
-
-
-def _build_mcp_client():
-    """Legacy wrapper — returns the singleton client in a no-op context manager."""
-    return _get_mcp_client()
-
-
-def _call_tool(client, name: str, arguments: dict | None = None) -> dict:
-    """Call an MCP tool and return parsed JSON."""
-    try:
-        result = client.call_tool_sync(tool_use_id=name, name=name, arguments=arguments or {})
-        text = _mcp_text(result)
-        return json_mod.loads(text)
-    except Exception:
-        # If the subprocess died, reset and retry once
-        _reset_mcp_client()
-        client = _get_mcp_client()
-        result = client.call_tool_sync(tool_use_id=name, name=name, arguments=arguments or {})
-        text = _mcp_text(result)
-        return json_mod.loads(text)
-
-
 # ---------------------------------------------------------------------------
 # TTL cache for slow-changing data (billing groups, pricing plans/rules)
 # ---------------------------------------------------------------------------
@@ -242,13 +128,12 @@ def _parallel(*fns):
 
 
 def _fetch_dashboard() -> DashboardData:
-    client = _get_mcp_client()
-    billing_groups = _cached("billing_groups", lambda: _fetch_billing_groups(client))
+    billing_groups = _cached("billing_groups", lambda: _fetch_billing_groups())
 
     account_count, (monthly_costs, total_current), service_costs = _parallel(
-        lambda: _fetch_account_count(client, len(billing_groups)),
-        lambda: _fetch_monthly_costs(client),
-        lambda: _fetch_service_costs(client),
+        lambda: _fetch_account_count(fallback=len(billing_groups)),
+        lambda: _fetch_monthly_costs(),
+        lambda: _fetch_service_costs(),
     )
 
     return DashboardData(
@@ -260,22 +145,21 @@ def _fetch_dashboard() -> DashboardData:
     )
 
 
-def _fetch_billing_groups(client) -> list[BillingGroup]:
+def _fetch_billing_groups(client=None) -> list[BillingGroup]:
     try:
-        raw = _call_tool(client, "list-billing-groups")
-        bg_list = (
-            raw.get("data", {}).get("billing_groups")
-            or raw.get("BillingGroupList")
-            or (raw if isinstance(raw, list) else [])
-        )
+        bc = _boto_session().client("billingconductor")
+        bg_list = []
+        paginator = bc.get_paginator("list_billing_groups")
+        for page in paginator.paginate():
+            bg_list.extend(page.get("BillingGroups", []))
         return [
             BillingGroup(
-                name=bg.get("name", bg.get("Name", "")),
-                arn=bg.get("arn", bg.get("Arn", "")),
-                status=bg.get("status", bg.get("Status", "")),
-                primary_account_id=bg.get("primary_account_id", bg.get("PrimaryAccountId", "")),
-                size=bg.get("size", bg.get("Size", 0)),
-                computation_preference=str(bg.get("computation_preference", bg.get("ComputationPreference", ""))),
+                name=bg.get("Name", ""),
+                arn=bg.get("Arn", ""),
+                status=bg.get("Status", ""),
+                primary_account_id=bg.get("PrimaryAccountId", ""),
+                size=bg.get("Size", 0),
+                computation_preference=str(bg.get("ComputationPreference", "")),
             )
             for bg in bg_list
         ]
@@ -284,52 +168,32 @@ def _fetch_billing_groups(client) -> list[BillingGroup]:
         return []
 
 
-def _fetch_account_count(client, fallback: int) -> int:
+def _fetch_account_count(client=None, fallback: int = 0) -> int:
     try:
-        raw = _call_tool(client, "list-account-associations")
-        items = (
-            raw.get("data", {}).get("linked_accounts")
-            or raw.get("LinkedAccounts")
-            or (raw if isinstance(raw, list) else [])
-        )
+        bc = _boto_session().client("billingconductor")
+        items = []
+        paginator = bc.get_paginator("list_account_associations")
+        for page in paginator.paginate():
+            items.extend(page.get("LinkedAccounts", []))
         return len(items)
     except Exception as e:
         logger.error(f"_fetch_account_count error: {e}")
         return fallback
 
 
-def _extract_results_by_time(raw: dict) -> list:
-    """Extract ResultsByTime from MCP cost-explorer response."""
-    data = raw.get("data", raw)
-    # Direct format
-    if "ResultsByTime" in data:
-        return data["ResultsByTime"]
-    # Session DB format: data is in preview array as key-value pairs
-    for item in data.get("preview", []):
-        if item.get("key") == "ResultsByTime":
-            val = item.get("value", "[]")
-            return json_mod.loads(val) if isinstance(val, str) else val
-    return []
-
-
-def _fetch_monthly_costs(client) -> tuple[list[MonthlyCost], str]:
+def _fetch_monthly_costs(client=None) -> tuple[list[MonthlyCost], str]:
     try:
+        ce = _boto_session().client("ce")
         now = datetime.now()
         start = (now.replace(day=1) - timedelta(days=90)).replace(day=1).strftime("%Y-%m-%d")
         end = now.strftime("%Y-%m-%d")
-        raw = _call_tool(
-            client,
-            "cost-explorer",
-            {
-                "operation": "getCostAndUsage",
-                "start_date": start,
-                "end_date": end,
-                "granularity": "MONTHLY",
-                "metrics": '["UnblendedCost"]',
-            },
+        resp = ce.get_cost_and_usage(
+            TimePeriod={"Start": start, "End": end},
+            Granularity="MONTHLY",
+            Metrics=["UnblendedCost"],
         )
         costs = []
-        for period in _extract_results_by_time(raw):
+        for period in resp.get("ResultsByTime", []):
             uc = period.get("Total", {}).get("UnblendedCost", {})
             amt = uc.get("Amount", "0")
             unit = uc.get("Unit", "USD")
@@ -349,54 +213,41 @@ def _fetch_monthly_costs(client) -> tuple[list[MonthlyCost], str]:
         return [], "0.00"
 
 
-def _fetch_service_costs(client) -> list[ServiceCost]:
+def _fetch_service_costs(client=None) -> list[ServiceCost]:
     try:
+        ce = _boto_session().client("ce")
         now = datetime.now()
         start = now.replace(day=1).strftime("%Y-%m-%d")
         end = now.strftime("%Y-%m-%d")
-        # Fall back to previous month if current month has no data (UTC boundary)
         if start == end:
             prev = now.replace(day=1) - timedelta(days=1)
             start = prev.replace(day=1).strftime("%Y-%m-%d")
             end = (prev.replace(day=1) + timedelta(days=32)).replace(day=1).strftime("%Y-%m-%d")
-        raw = _call_tool(
-            client,
-            "cost-explorer",
-            {
-                "operation": "getCostAndUsage",
-                "start_date": start,
-                "end_date": end,
-                "granularity": "MONTHLY",
-                "metrics": '["UnblendedCost"]',
-                "group_by": '[{"Type": "DIMENSION", "Key": "SERVICE"}]',
-            },
+        resp = ce.get_cost_and_usage(
+            TimePeriod={"Start": start, "End": end},
+            Granularity="MONTHLY",
+            Metrics=["UnblendedCost"],
+            GroupBy=[{"Type": "DIMENSION", "Key": "SERVICE"}],
         )
         services = []
-        results = _extract_results_by_time(raw)
+        results = resp.get("ResultsByTime", [])
         if results:
             for group in results[0].get("Groups", []):
                 svc = group.get("Keys", ["Unknown"])[0]
                 amt = group.get("Metrics", {}).get("UnblendedCost", {}).get("Amount", "0")
                 if float(amt) > 0.001:
                     services.append(ServiceCost(service=svc, amount=f"{float(amt):.2f}"))
-        # If empty, retry with previous month
         if not services:
             prev = now.replace(day=1) - timedelta(days=1)
             ps = prev.replace(day=1).strftime("%Y-%m-%d")
             pe = now.replace(day=1).strftime("%Y-%m-%d")
-            raw = _call_tool(
-                client,
-                "cost-explorer",
-                {
-                    "operation": "getCostAndUsage",
-                    "start_date": ps,
-                    "end_date": pe,
-                    "granularity": "MONTHLY",
-                    "metrics": '["UnblendedCost"]',
-                    "group_by": '[{"Type": "DIMENSION", "Key": "SERVICE"}]',
-                },
+            resp = ce.get_cost_and_usage(
+                TimePeriod={"Start": ps, "End": pe},
+                Granularity="MONTHLY",
+                Metrics=["UnblendedCost"],
+                GroupBy=[{"Type": "DIMENSION", "Key": "SERVICE"}],
             )
-            results = _extract_results_by_time(raw)
+            results = resp.get("ResultsByTime", [])
             if results:
                 for group in results[0].get("Groups", []):
                     svc = group.get("Keys", ["Unknown"])[0]
@@ -488,18 +339,27 @@ class FinOpsData(BaseModel):
 
 
 def _fetch_transfer_dashboard() -> TransferDashboardData:
-    client = _get_mcp_client()
-    billing_groups = _cached("billing_groups", lambda: _fetch_billing_groups(client))
+    billing_groups = _cached("billing_groups", lambda: _fetch_billing_groups())
     bg_map = {bg.arn: bg for bg in billing_groups}
 
-    # Get margin data — try current period, fall back to previous month if empty
-    cost_reports = _call_tool(client, "list-billing-group-cost-reports")
-    reports = cost_reports.get("data", {}).get("billing_group_cost_reports", [])
-    all_zero = all(float(r.get("aws_cost", 0)) == 0 for r in reports)
+    bc = _boto_session().client("billingconductor")
+    reports = []
+    try:
+        paginator = bc.get_paginator("list_billing_group_cost_reports")
+        for page in paginator.paginate():
+            reports.extend(page.get("BillingGroupCostReports", []))
+    except Exception as e:
+        logger.error(f"list_billing_group_cost_reports error: {e}")
+
+    all_zero = all(float(r.get("AWSCost", 0)) == 0 for r in reports)
     if all_zero and reports:
+        reports = []
         prev = (datetime.now() - timedelta(days=1)).strftime("%Y-%m")
-        cost_reports = _call_tool(client, "list-billing-group-cost-reports", {"billing_period": prev})
-        reports = cost_reports.get("data", {}).get("billing_group_cost_reports", [])
+        try:
+            for page in paginator.paginate(BillingPeriod=prev):
+                reports.extend(page.get("BillingGroupCostReports", []))
+        except Exception:
+            pass
 
     transfers = []
     account_costs = []
@@ -508,15 +368,15 @@ def _fetch_transfer_dashboard() -> TransferDashboardData:
     total_margin = 0.0
 
     for r in reports:
-        arn = r.get("arn", "")
+        arn = r.get("Arn", "")
         bg = bg_map.get(arn)
         name = bg.name if bg else arn
         account_id = bg.primary_account_id if bg else ""
         status = bg.status if bg else "UNKNOWN"
 
-        aws_cost = float(r.get("aws_cost", 0))
-        proforma = float(r.get("proforma_cost", 0))
-        margin = float(r.get("margin", 0))
+        aws_cost = float(r.get("AWSCost", 0))
+        proforma = float(r.get("ProformaCost", 0))
+        margin = float(r.get("Margin", 0))
 
         total_my += aws_cost
         total_show += proforma
@@ -550,11 +410,10 @@ def _fetch_transfer_dashboard() -> TransferDashboardData:
 
 
 def _fetch_billing_conductor() -> BillingConductorData:
-    client = _get_mcp_client()
-    bgs = _cached("billing_groups", lambda: _fetch_billing_groups(client))
+    bc = _boto_session().client("billingconductor")
+    bgs = _cached("billing_groups", lambda: _fetch_billing_groups())
     bg_name_map = {bg.arn: bg.name for bg in bgs}
 
-    # Map pricing plan ARN -> list of billing group names
     plan_to_bgs: dict[str, list[str]] = {}
     for bg in bgs:
         cp = bg.computation_preference
@@ -570,31 +429,48 @@ def _fetch_billing_conductor() -> BillingConductorData:
             plan_to_bgs.setdefault(plan_arn, []).append(f"{bg.name} ({bg.primary_account_id})")
 
     # Fetch pricing rules, plans, and CLIs in parallel
-    rules_raw, plans_raw, cli_raw = _parallel(
-        lambda: _call_tool(client, "list-pricing-rules"),
-        lambda: _call_tool(client, "list-pricing-plans"),
-        lambda: _call_tool(client, "list-custom-line-items"),
-    )
+    def _get_rules():
+        items = []
+        paginator = bc.get_paginator("list_pricing_rules")
+        for page in paginator.paginate():
+            items.extend(page.get("PricingRules", []))
+        return {r.get("Arn", ""): r for r in items}
 
-    all_rules = {r.get("arn", ""): r for r in rules_raw.get("data", {}).get("pricing_rules", [])}
+    def _get_plans():
+        items = []
+        paginator = bc.get_paginator("list_pricing_plans")
+        for page in paginator.paginate():
+            items.extend(page.get("PricingPlans", []))
+        return items
 
-    # Pricing plans + resolve rule ARNs to full rule objects
+    def _get_clis():
+        items = []
+        paginator = bc.get_paginator("list_custom_line_items")
+        for page in paginator.paginate():
+            items.extend(page.get("CustomLineItems", []))
+        return items
+
+    all_rules, plans_raw, cli_raw = _parallel(_get_rules, _get_plans, _get_clis)
+
     plans = []
-    for p in plans_raw.get("data", {}).get("pricing_plans", []):
-        arn = p.get("arn", "")
+    for p in plans_raw:
+        arn = p.get("Arn", "")
         rules = []
         try:
-            refs = _call_tool(client, "list-pricing-rules-for-plan", {"pricing_plan_arn": arn})
-            for rule_arn in refs.get("data", {}).get("pricing_rule_arns", []):
+            rule_arns = []
+            paginator = bc.get_paginator("list_pricing_rules_associated_to_pricing_plan")
+            for page in paginator.paginate(PricingPlanArn=arn):
+                rule_arns.extend(page.get("PricingRuleArns", []))
+            for rule_arn in rule_arns:
                 r = all_rules.get(rule_arn, {})
                 if r:
                     rules.append(
                         {
-                            "name": r.get("name", ""),
-                            "type": r.get("type", ""),
-                            "scope": r.get("scope", ""),
-                            "modifier_percentage": r.get("modifier_percentage", 0),
-                            "service": r.get("service") or "All",
+                            "name": r.get("Name", ""),
+                            "type": r.get("Type", ""),
+                            "scope": r.get("Scope", ""),
+                            "modifier_percentage": r.get("ModifierPercentage", 0),
+                            "service": r.get("Service") or "All",
                         }
                     )
         except Exception:
@@ -602,27 +478,26 @@ def _fetch_billing_conductor() -> BillingConductorData:
         plans.append(
             PricingPlanInfo(
                 arn=arn,
-                name=p.get("name", ""),
-                description=p.get("description") or "",
-                size=p.get("size", 0),
+                name=p.get("Name", ""),
+                description=p.get("Description") or "",
+                size=p.get("Size", 0),
                 rules=rules,
                 billing_groups=plan_to_bgs.get(arn, []),
             )
         )
 
-    # Custom line items
     items = []
-    for c in cli_raw.get("data", {}).get("custom_line_items", []):
-        charge = c.get("charge_details", {})
-        pct = charge.get("percentage", {}).get("percentage_value") if charge.get("percentage") else None
-        flat = charge.get("flat", {}).get("charge_value") if charge.get("flat") else None
+    for c in cli_raw:
+        charge = c.get("ChargeDetails", {})
+        pct = charge.get("Percentage", {}).get("PercentageValue") if charge.get("Percentage") else None
+        flat = charge.get("Flat", {}).get("ChargeValue") if charge.get("Flat") else None
         items.append(
             CustomLineItemInfo(
-                name=c.get("name", ""),
-                description=c.get("description", ""),
-                account_id=c.get("account_id", ""),
-                billing_group_name=bg_name_map.get(c.get("billing_group_arn", ""), c.get("billing_group_arn", "")),
-                charge_type=charge.get("type", ""),
+                name=c.get("Name", ""),
+                description=c.get("Description", ""),
+                account_id=c.get("AccountId", ""),
+                billing_group_name=bg_name_map.get(c.get("BillingGroupArn", ""), c.get("BillingGroupArn", "")),
+                charge_type=charge.get("Type", ""),
                 percentage=pct,
                 flat_amount=flat,
             )
@@ -632,27 +507,23 @@ def _fetch_billing_conductor() -> BillingConductorData:
 
 
 def _fetch_finops() -> FinOpsData:
-    client = _get_mcp_client()
     now = datetime.now()
     month_start = now.replace(day=1).strftime("%Y-%m-%d")
     prev_start = (now.replace(day=1) - timedelta(days=1)).replace(day=1).strftime("%Y-%m-%d")
 
-    # --- Helper closures for parallel execution ---
     def _account_service():
-        r = _call_tool(
-            client,
-            "cost-explorer",
-            {
-                "operation": "getCostAndUsage",
-                "start_date": prev_start,
-                "end_date": month_start,
-                "granularity": "MONTHLY",
-                "metrics": '["UnblendedCost"]',
-                "group_by": '[{"Type": "DIMENSION", "Key": "LINKED_ACCOUNT"}, {"Type": "DIMENSION", "Key": "SERVICE"}]',
-            },
+        ce = _boto_session().client("ce")
+        resp = ce.get_cost_and_usage(
+            TimePeriod={"Start": prev_start, "End": month_start},
+            Granularity="MONTHLY",
+            Metrics=["UnblendedCost"],
+            GroupBy=[
+                {"Type": "DIMENSION", "Key": "LINKED_ACCOUNT"},
+                {"Type": "DIMENSION", "Key": "SERVICE"},
+            ],
         )
         costs = []
-        results = _extract_results_by_time(r)
+        results = resp.get("ResultsByTime", [])
         if results:
             for g in results[0].get("Groups", []):
                 amt = float(g.get("Metrics", {}).get("UnblendedCost", {}).get("Amount", "0"))
@@ -663,10 +534,16 @@ def _fetch_finops() -> FinOpsData:
         return costs[:20]
 
     def _margin_for_period(period):
-        r = _call_tool(client, "list-billing-group-cost-reports", {"billing_period": period})
-        reports = r.get("data", {}).get("billing_group_cost_reports", [])
-        aws = sum(float(x.get("aws_cost", 0)) for x in reports)
-        pf = sum(float(x.get("proforma_cost", 0)) for x in reports)
+        bc = _boto_session().client("billingconductor")
+        reports = []
+        try:
+            paginator = bc.get_paginator("list_billing_group_cost_reports")
+            for page in paginator.paginate(BillingPeriod=period):
+                reports.extend(page.get("BillingGroupCostReports", []))
+        except Exception:
+            return None
+        aws = sum(float(x.get("AWSCost", 0)) for x in reports)
+        pf = sum(float(x.get("ProformaCost", 0)) for x in reports)
         if aws > 0 or pf > 0:
             return MarginHistoryEntry(
                 period=period, aws_cost=f"{aws:.2f}", proforma_cost=f"{pf:.2f}", margin=f"{pf - aws:.2f}"
@@ -679,55 +556,63 @@ def _fetch_finops() -> FinOpsData:
         return [f.result() for f in futures if f.result() is not None]
 
     def _budgets():
-        r = _call_tool(client, "budgets", {})
-        data = r.get("data", r)
-        out = []
-        for b in data.get("budgets", []):
-            limit = float(b.get("budget_limit", {}).get("amount", "0"))
-            actual = float(b.get("calculated_spend", {}).get("actual_spend", {}).get("amount", "0"))
-            forecast = float(b.get("calculated_spend", {}).get("forecasted_spend", {}).get("amount", "0"))
-            pct = (actual / limit * 100) if limit > 0 else 0
-            out.append(
-                BudgetInfo(
-                    name=b.get("budget_name", ""),
-                    budget_type=b.get("budget_type", ""),
-                    limit_amount=f"{limit:.2f}",
-                    actual_spend=f"{actual:.2f}",
-                    forecasted_spend=f"{forecast:.2f}",
-                    pct_used=f"{pct:.1f}",
+        try:
+            budgets_client = _boto_session().client("budgets")
+            sts = _boto_session().client("sts")
+            account_id = sts.get_caller_identity()["Account"]
+            resp = budgets_client.describe_budgets(AccountId=account_id)
+            out = []
+            for b in resp.get("Budgets", []):
+                limit = float(b.get("BudgetLimit", {}).get("Amount", "0"))
+                actual = float(b.get("CalculatedSpend", {}).get("ActualSpend", {}).get("Amount", "0"))
+                forecast = float(b.get("CalculatedSpend", {}).get("ForecastedSpend", {}).get("Amount", "0"))
+                pct = (actual / limit * 100) if limit > 0 else 0
+                out.append(
+                    BudgetInfo(
+                        name=b.get("BudgetName", ""),
+                        budget_type=b.get("BudgetType", ""),
+                        limit_amount=f"{limit:.2f}",
+                        actual_spend=f"{actual:.2f}",
+                        forecasted_spend=f"{forecast:.2f}",
+                        pct_used=f"{pct:.1f}",
+                    )
                 )
-            )
-        return out
+            return out
+        except Exception as e:
+            logger.error(f"_budgets error: {e}")
+            return []
 
     def _credits():
-        r = _call_tool(
-            client,
-            "cost-explorer",
-            {
-                "operation": "getCostAndUsage",
-                "start_date": prev_start,
-                "end_date": month_start,
-                "granularity": "MONTHLY",
-                "metrics": '["UnblendedCost"]',
-                "filter": '{"Dimensions": {"Key": "RECORD_TYPE", "Values": ["Credit", "Refund"]}}',
-            },
-        )
-        results = _extract_results_by_time(r)
-        if results:
-            amt = results[0].get("Total", {}).get("UnblendedCost", {}).get("Amount", "0")
-            return f"{abs(float(amt)):.2f}"
+        ce = _boto_session().client("ce")
+        try:
+            resp = ce.get_cost_and_usage(
+                TimePeriod={"Start": prev_start, "End": month_start},
+                Granularity="MONTHLY",
+                Metrics=["UnblendedCost"],
+                Filter={"Dimensions": {"Key": "RECORD_TYPE", "Values": ["Credit", "Refund"]}},
+            )
+            results = resp.get("ResultsByTime", [])
+            if results:
+                amt = results[0].get("Total", {}).get("UnblendedCost", {}).get("Amount", "0")
+                return f"{abs(float(amt)):.2f}"
+        except Exception as e:
+            logger.error(f"_credits error: {e}")
         return "0.00"
 
     def _anomalies():
-        r = _call_tool(
-            client,
-            "cost-anomaly",
-            {"start_date": (now - timedelta(days=30)).strftime("%Y-%m-%d"), "end_date": now.strftime("%Y-%m-%d")},
-        )
-        data = r.get("data", r)
-        return len(data.get("anomalies", []))
+        ce = _boto_session().client("ce")
+        try:
+            resp = ce.get_anomalies(
+                DateInterval={
+                    "StartDate": (now - timedelta(days=30)).strftime("%Y-%m-%d"),
+                    "EndDate": now.strftime("%Y-%m-%d"),
+                },
+            )
+            return len(resp.get("Anomalies", []))
+        except Exception as e:
+            logger.error(f"_anomalies error: {e}")
+            return 0
 
-    # Run all 5 data fetches in parallel (margin history itself parallelizes 6 calls internally)
     account_service_costs, margin_history, budgets, credits_amount, anomaly_count = _parallel(
         _account_service,
         _all_margins,
@@ -856,103 +741,104 @@ class GapAnalysisData(BaseModel):
 
 def _fetch_gap_analysis() -> GapAnalysisData:
     """Compare My View vs Showback per billing group and identify uncovered gaps."""
-    client = _get_mcp_client()
-    if True:
-        billing_groups = _fetch_billing_groups(client)
-        bg_map = {bg.arn: bg for bg in billing_groups}
+    billing_groups = _fetch_billing_groups()
+    bg_map = {bg.arn: bg for bg in billing_groups}
 
-        # Get margin data (My View vs Showback)
-        cost_reports = _call_tool(client, "list-billing-group-cost-reports")
-        reports = cost_reports.get("data", {}).get("billing_group_cost_reports", [])
-        # Fall back to previous month if current is empty
-        if all(float(r.get("aws_cost", 0)) == 0 for r in reports):
-            prev = (datetime.now() - timedelta(days=1)).strftime("%Y-%m")
-            cost_reports = _call_tool(client, "list-billing-group-cost-reports", {"billing_period": prev})
-            reports = cost_reports.get("data", {}).get("billing_group_cost_reports", [])
+    bc = _boto_session().client("billingconductor")
+    reports = []
+    try:
+        paginator = bc.get_paginator("list_billing_group_cost_reports")
+        for page in paginator.paginate():
+            reports.extend(page.get("BillingGroupCostReports", []))
+    except Exception as e:
+        logger.error(f"gap_analysis cost reports error: {e}")
 
-        # Get existing CLIs
-        cli_raw = _call_tool(client, "list-custom-line-items")
-        all_clis = cli_raw.get("data", {}).get("custom_line_items", [])
-
-        # Get service-level costs from My View to detect support charges
-        now = datetime.now()
-        prev_start = (now.replace(day=1) - timedelta(days=1)).replace(day=1).strftime("%Y-%m-%d")
-        month_start = now.replace(day=1).strftime("%Y-%m-%d")
-        support_costs = {}
+    if all(float(r.get("AWSCost", 0)) == 0 for r in reports):
+        prev = (datetime.now() - timedelta(days=1)).strftime("%Y-%m")
+        reports = []
         try:
-            r = _call_tool(
-                client,
-                "cost-explorer",
-                {
-                    "operation": "getCostAndUsage",
-                    "start_date": prev_start,
-                    "end_date": month_start,
-                    "granularity": "MONTHLY",
-                    "metrics": '["UnblendedCost"]',
-                    "group_by": '[{"Type": "DIMENSION", "Key": "SERVICE"}]',
-                },
-            )
-            results = _extract_results_by_time(r)
-            if results:
-                for g in results[0].get("Groups", []):
-                    svc = g.get("Keys", [""])[0]
-                    amt = float(g.get("Metrics", {}).get("UnblendedCost", {}).get("Amount", "0"))
-                    if "support" in svc.lower() and amt > 0:
-                        support_costs["total"] = support_costs.get("total", 0) + amt
-        except Exception as e:
-            logger.warning(f"gap_analysis support detection error: {e}")
+            for page in paginator.paginate(BillingPeriod=prev):
+                reports.extend(page.get("BillingGroupCostReports", []))
+        except Exception:
+            pass
 
-        # Get credit amounts from My View
-        credit_total = 0.0
-        try:
-            r = _call_tool(
-                client,
-                "cost-explorer",
-                {
-                    "operation": "getCostAndUsage",
-                    "start_date": prev_start,
-                    "end_date": month_start,
-                    "granularity": "MONTHLY",
-                    "metrics": '["UnblendedCost"]',
-                    "filter": '{"Dimensions": {"Key": "RECORD_TYPE", "Values": ["Credit", "Refund"]}}',
-                },
-            )
-            results = _extract_results_by_time(r)
-            if results:
-                amt = float(results[0].get("Total", {}).get("UnblendedCost", {}).get("Amount", "0"))
-                credit_total = abs(amt)
-        except Exception as e:
-            logger.warning(f"gap_analysis credit detection error: {e}")
+    # Get existing CLIs
+    all_clis = []
+    try:
+        cli_paginator = bc.get_paginator("list_custom_line_items")
+        for page in cli_paginator.paginate():
+            all_clis.extend(page.get("CustomLineItems", []))
+    except Exception:
+        pass
+
+    # Get support costs from Cost Explorer
+    ce = _boto_session().client("ce")
+    now = datetime.now()
+    prev_start = (now.replace(day=1) - timedelta(days=1)).replace(day=1).strftime("%Y-%m-%d")
+    month_start = now.replace(day=1).strftime("%Y-%m-%d")
+    support_costs: dict = {}
+    try:
+        resp = ce.get_cost_and_usage(
+            TimePeriod={"Start": prev_start, "End": month_start},
+            Granularity="MONTHLY",
+            Metrics=["UnblendedCost"],
+            GroupBy=[{"Type": "DIMENSION", "Key": "SERVICE"}],
+        )
+        results = resp.get("ResultsByTime", [])
+        if results:
+            for g in results[0].get("Groups", []):
+                svc = g.get("Keys", [""])[0]
+                amt = float(g.get("Metrics", {}).get("UnblendedCost", {}).get("Amount", "0"))
+                if "support" in svc.lower() and amt > 0:
+                    support_costs["total"] = support_costs.get("total", 0) + amt
+    except Exception as e:
+        logger.warning(f"gap_analysis support detection error: {e}")
+
+    # Get credit amounts
+    credit_total = 0.0
+    try:
+        resp = ce.get_cost_and_usage(
+            TimePeriod={"Start": prev_start, "End": month_start},
+            Granularity="MONTHLY",
+            Metrics=["UnblendedCost"],
+            Filter={"Dimensions": {"Key": "RECORD_TYPE", "Values": ["Credit", "Refund"]}},
+        )
+        results = resp.get("ResultsByTime", [])
+        if results:
+            amt = float(results[0].get("Total", {}).get("UnblendedCost", {}).get("Amount", "0"))
+            credit_total = abs(amt)
+    except Exception as e:
+        logger.warning(f"gap_analysis credit detection error: {e}")
 
     # Analyze each billing group
     total_uncovered = 0.0
     bg_gaps = []
 
     for r in reports:
-        arn = r.get("arn", "")
+        arn = r.get("Arn", "")
         bg = bg_map.get(arn)
         if not bg:
             continue
 
-        aws_cost = float(r.get("aws_cost", 0))
-        proforma = float(r.get("proforma_cost", 0))
-        margin_val = float(r.get("margin", 0))
+        aws_cost = float(r.get("AWSCost", 0))
+        proforma = float(r.get("ProformaCost", 0))
+        margin_val = float(r.get("Margin", 0))
 
         # Find CLIs for this billing group
-        bg_clis = [c for c in all_clis if c.get("billing_group_arn") == arn]
+        bg_clis = [c for c in all_clis if c.get("BillingGroupArn") == arn]
         support_cli_total = sum(
-            abs(float(c.get("charge_details", {}).get("flat", {}).get("charge_value", 0)))
+            abs(float(c.get("ChargeDetails", {}).get("Flat", {}).get("ChargeValue", 0)))
             for c in bg_clis
-            if "support" in c.get("name", "").lower() or "support" in c.get("description", "").lower()
+            if "support" in c.get("Name", "").lower() or "support" in c.get("Description", "").lower()
         )
         credit_cli_total = sum(
-            abs(float(c.get("charge_details", {}).get("flat", {}).get("charge_value", 0)))
+            abs(float(c.get("ChargeDetails", {}).get("Flat", {}).get("ChargeValue", 0)))
             for c in bg_clis
-            if c.get("charge_details", {}).get("type") == "CREDIT" or "credit" in c.get("name", "").lower()
+            if c.get("ChargeDetails", {}).get("Type") == "CREDIT" or "credit" in c.get("Name", "").lower()
         )
 
         # Estimate per-BG share of support/credits (proportional to cost)
-        total_aws = sum(float(x.get("aws_cost", 0)) for x in reports)
+        total_aws = sum(float(x.get("AWSCost", 0)) for x in reports)
         cost_share = aws_cost / total_aws if total_aws > 0 else 0
         bg_support = support_costs.get("total", 0) * cost_share
         bg_credits = credit_total * cost_share
@@ -1222,72 +1108,80 @@ class CreditTrackerData(BaseModel):
 
 def _fetch_credit_tracker() -> CreditTrackerData:
     """Per-billing-group credit visibility with CLI modeling status."""
-    client = _get_mcp_client()
-    if True:
-        billing_groups = _fetch_billing_groups(client)
-        bg_map = {bg.arn: bg for bg in billing_groups}
+    billing_groups = _fetch_billing_groups()
+    bg_map = {bg.arn: bg for bg in billing_groups}
 
-        # Get cost reports for proportional allocation
-        cost_reports = _call_tool(client, "list-billing-group-cost-reports")
-        reports = cost_reports.get("data", {}).get("billing_group_cost_reports", [])
-        now = datetime.now()
-        billing_period = now.strftime("%Y-%m")
-        if all(float(r.get("aws_cost", 0)) == 0 for r in reports):
-            prev = (now.replace(day=1) - timedelta(days=1)).strftime("%Y-%m")
-            cost_reports = _call_tool(client, "list-billing-group-cost-reports", {"billing_period": prev})
-            reports = cost_reports.get("data", {}).get("billing_group_cost_reports", [])
-            billing_period = prev
+    bc = _boto_session().client("billingconductor")
+    reports = []
+    now = datetime.now()
+    billing_period = now.strftime("%Y-%m")
+    try:
+        paginator = bc.get_paginator("list_billing_group_cost_reports")
+        for page in paginator.paginate():
+            reports.extend(page.get("BillingGroupCostReports", []))
+    except Exception:
+        pass
 
-        # Total credits from My View
-        prev_start = (now.replace(day=1) - timedelta(days=1)).replace(day=1).strftime("%Y-%m-%d")
-        month_start = now.replace(day=1).strftime("%Y-%m-%d")
-        credit_total = 0.0
+    if all(float(r.get("AWSCost", 0)) == 0 for r in reports):
+        prev = (now.replace(day=1) - timedelta(days=1)).strftime("%Y-%m")
+        reports = []
         try:
-            r = _call_tool(
-                client,
-                "cost-explorer",
-                {
-                    "operation": "getCostAndUsage",
-                    "start_date": prev_start,
-                    "end_date": month_start,
-                    "granularity": "MONTHLY",
-                    "metrics": '["UnblendedCost"]',
-                    "filter": '{"Dimensions": {"Key": "RECORD_TYPE", "Values": ["Credit", "Refund"]}}',
-                },
-            )
-            results = _extract_results_by_time(r)
-            if results:
-                amt = float(results[0].get("Total", {}).get("UnblendedCost", {}).get("Amount", "0"))
-                credit_total = abs(amt)
-        except Exception as e:
-            logger.warning(f"credit_tracker credit fetch error: {e}")
+            for page in paginator.paginate(BillingPeriod=prev):
+                reports.extend(page.get("BillingGroupCostReports", []))
+        except Exception:
+            pass
+        billing_period = prev
 
-        # Existing credit CLIs
-        cli_raw = _call_tool(client, "list-custom-line-items")
-        all_clis = cli_raw.get("data", {}).get("custom_line_items", [])
+    # Total credits from Cost Explorer
+    ce = _boto_session().client("ce")
+    prev_start = (now.replace(day=1) - timedelta(days=1)).replace(day=1).strftime("%Y-%m-%d")
+    month_start = now.replace(day=1).strftime("%Y-%m-%d")
+    credit_total = 0.0
+    try:
+        resp = ce.get_cost_and_usage(
+            TimePeriod={"Start": prev_start, "End": month_start},
+            Granularity="MONTHLY",
+            Metrics=["UnblendedCost"],
+            Filter={"Dimensions": {"Key": "RECORD_TYPE", "Values": ["Credit", "Refund"]}},
+        )
+        results = resp.get("ResultsByTime", [])
+        if results:
+            amt = float(results[0].get("Total", {}).get("UnblendedCost", {}).get("Amount", "0"))
+            credit_total = abs(amt)
+    except Exception as e:
+        logger.warning(f"credit_tracker credit fetch error: {e}")
+
+    # Existing credit CLIs
+    all_clis = []
+    try:
+        cli_paginator = bc.get_paginator("list_custom_line_items")
+        for page in cli_paginator.paginate():
+            all_clis.extend(page.get("CustomLineItems", []))
+    except Exception:
+        pass
 
     # Allocate credits proportionally and check CLI coverage
-    total_aws = sum(float(r.get("aws_cost", 0)) for r in reports)
+    total_aws = sum(float(r.get("AWSCost", 0)) for r in reports)
     total_modeled = 0.0
     total_unmodeled = 0.0
     bg_results = []
 
     for r in reports:
-        arn = r.get("arn", "")
+        arn = r.get("Arn", "")
         bg = bg_map.get(arn)
         if not bg:
             continue
 
-        aws_cost = float(r.get("aws_cost", 0))
+        aws_cost = float(r.get("AWSCost", 0))
         share = aws_cost / total_aws if total_aws > 0 else 0
         bg_credits = credit_total * share
 
         # Sum credit CLIs for this billing group
-        bg_clis = [c for c in all_clis if c.get("billing_group_arn") == arn]
+        bg_clis = [c for c in all_clis if c.get("BillingGroupArn") == arn]
         cli_credit_total = sum(
-            abs(float(c.get("charge_details", {}).get("flat", {}).get("charge_value", 0)))
+            abs(float(c.get("ChargeDetails", {}).get("Flat", {}).get("ChargeValue", 0)))
             for c in bg_clis
-            if c.get("charge_details", {}).get("type") == "CREDIT" or "credit" in c.get("name", "").lower()
+            if c.get("ChargeDetails", {}).get("Type") == "CREDIT" or "credit" in c.get("Name", "").lower()
         )
 
         unmodeled = max(bg_credits - cli_credit_total, 0)
@@ -1649,9 +1543,7 @@ def _parse_export(
 
 def _fetch_cur_manager() -> CurManagerData:
     """Fetch all CUR exports and identify billing groups without exports."""
-    # Get billing groups via MCP
-    client = _get_mcp_client()
-    billing_groups = _cached("billing_groups", lambda: _fetch_billing_groups(client))
+    billing_groups = _cached("billing_groups", lambda: _fetch_billing_groups())
 
     bg_name_map = {bg.arn: bg.name for bg in billing_groups}
     bg_account_map = {bg.arn: bg.primary_account_id for bg in billing_groups}

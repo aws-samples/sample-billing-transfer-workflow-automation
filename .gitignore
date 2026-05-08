@@ -52,7 +52,8 @@ IAM_ACCESS_ANALYZER_REPORT*
 docs/PROJECT_STATUS.md
 docs/DEMO_SCRIPT.md
 docs/BLOG_POST*
-docs/*.docxdocs/THREAT_MODEL.md
+docs/THREAT_MODEL.md
+docs/cross-account-role.yaml
 docs/deploy-instance.yaml
 docs/*.docx
 docs/~$*

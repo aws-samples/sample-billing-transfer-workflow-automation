@@ -46,13 +46,13 @@ root &&
       <I18nProvider locale="en" messages={[messages]}>
         <RuntimeConfigProvider>
           <CognitoAuth>
-            <AccountProvider>
-              <QueryClientProvider>
-                <BillingApiProvider>
+            <QueryClientProvider>
+              <BillingApiProvider>
+                <AccountProvider>
                   <App />
-                </BillingApiProvider>
-              </QueryClientProvider>
-            </AccountProvider>
+                </AccountProvider>
+              </BillingApiProvider>
+            </QueryClientProvider>
           </CognitoAuth>
         </RuntimeConfigProvider>
       </I18nProvider>

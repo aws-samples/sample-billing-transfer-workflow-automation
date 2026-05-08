@@ -1350,9 +1350,9 @@ _assumed_session_cache: dict[str, tuple[boto3.Session, datetime]] = {}
 
 
 def _boto_session():
-    """Get a boto3 session — uses assumed role if account context is set."""
+    """Get a boto3 session — uses assumed role if account context is set and differs from local."""
     account_id = _current_account_id.get()
-    if account_id:
+    if account_id and account_id != os.environ.get("AWS_ACCOUNT_ID", ""):
         return _get_assumed_session(account_id)
     profile = os.environ.get("AWS_PROFILE", None)
     region = os.environ.get("AWS_REGION", "us-east-1")

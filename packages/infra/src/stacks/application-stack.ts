@@ -394,6 +394,7 @@ export class ApplicationStack extends Stack {
       }),
       environment: {
         AWS_REGION: this.region,
+        AWS_ACCOUNT_ID: this.account,
         ATHENA_DATABASE: glueDatabaseName,
         ATHENA_TABLE: 'cur_data',
         ATHENA_RESULTS_BUCKET: athenaResultsBucket.bucketName,

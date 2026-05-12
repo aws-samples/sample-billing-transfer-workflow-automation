@@ -1627,12 +1627,19 @@ def _fetch_cur_manager() -> CurManagerData:
     except Exception as e:
         logger.warning(f"Could not fetch billing views: {e}")
 
+    # Default bucket uses target account ID
+    account_id = _current_account_id.get() or os.environ.get("AWS_ACCOUNT_ID", "")
+    region = os.environ.get("AWS_REGION", "us-east-1")
+    default_bucket = (
+        f"billing-portal-cur-data-{account_id}-{region}" if account_id else os.environ.get("CUR_BUCKET_NAME", "")
+    )
+
     return CurManagerData(
         exports=exports,
         billing_groups_without_cur=missing,
         billing_groups=bg_options,
         billing_views=billing_views,
-        default_bucket=os.environ.get("CUR_BUCKET_NAME", ""),
+        default_bucket=default_bucket,
     )
 
 

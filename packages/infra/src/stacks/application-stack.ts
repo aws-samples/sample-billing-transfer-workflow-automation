@@ -82,7 +82,7 @@ export class ApplicationStack extends Stack {
           new iam.ServicePrincipal('bcm-data-exports.amazonaws.com'),
           new iam.ServicePrincipal('billingreports.amazonaws.com'),
         ],
-        actions: ['s3:GetBucketPolicy', 's3:PutObject'],
+        actions: ['s3:GetBucketPolicy', 's3:GetBucketAcl', 's3:PutObject'],
         resources: [curBucket.bucketArn, `${curBucket.bucketArn}/*`],
       }),
     );

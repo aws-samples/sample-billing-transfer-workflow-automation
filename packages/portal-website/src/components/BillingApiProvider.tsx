@@ -18,7 +18,13 @@ const useCreateBillingApiClient = (): BillingApi => {
   const auth = useAuth();
   const user = auth?.user;
   const cognitoClient: typeof fetch = (url, init) => {
-    const headers = { Authorization: `Bearer ${user?.id_token}` };
+    const headers: Record<string, string> = {
+      Authorization: `Bearer ${user?.id_token}`,
+    };
+    const accountId = localStorage.getItem('billing-portal-selected-account');
+    if (accountId) {
+      headers['X-Account-Id'] = accountId;
+    }
     const existingHeaders = init?.headers;
 
     return fetch(url, {

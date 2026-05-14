@@ -672,9 +672,10 @@ def echo(message: str) -> EchoOutput:
     },
     openapi_extra={"x-mutation": True},
 )
-async def chat(input: ChatInput) -> JsonStreamingResponse:
+async def chat(input: ChatInput, request: Request) -> JsonStreamingResponse:
     """Stream orchestrator agent response to the client."""
     session_id = input.session_id or uuid.uuid4().hex
+    account_id = _account_from_request(request)
 
     async def generate():
         from billing_partner_portal_agents.agent.agent import get_agent
@@ -682,7 +683,8 @@ async def chat(input: ChatInput) -> JsonStreamingResponse:
         try:
             yield StreamChunk(content="", chunk_type="thinking")
 
-            with get_agent(session_id) as orchestrator:
+            credentials = await _run_with_context(account_id, _get_assumed_credentials, account_id)
+            with get_agent(session_id, credentials=credentials) as orchestrator:
                 response = await _run_with_context(None, orchestrator, input.message)
                 msg = getattr(response, "message", response)
                 if isinstance(msg, dict):
@@ -1241,6 +1243,8 @@ async def credit_tracker(request: Request, demo: bool = False) -> CreditTrackerD
 
 # Cache for assumed sessions (account_id -> (session, expiry))
 _assumed_session_cache: dict[str, tuple[boto3.Session, datetime]] = {}
+# Cache for raw credentials (account_id -> (creds_dict, expiry))
+_assumed_creds_cache: dict[str, tuple[dict, datetime]] = {}
 
 
 def _boto_session():
@@ -1324,6 +1328,14 @@ def _get_assumed_session(account_id: str) -> boto3.Session:
         region_name=account.region,
     )
     _assumed_session_cache[account_id] = (assumed, datetime.now() + timedelta(minutes=50))
+    _assumed_creds_cache[account_id] = (
+        {
+            "AccessKeyId": creds["AccessKeyId"],
+            "SecretAccessKey": creds["SecretAccessKey"],
+            "SessionToken": creds["SessionToken"],
+        },
+        datetime.now() + timedelta(minutes=50),
+    )
     return assumed
 
 
@@ -1332,6 +1344,22 @@ def _get_session_for_account(account_id: str | None) -> boto3.Session:
     if account_id:
         return _get_assumed_session(account_id)
     return _boto_session()
+
+
+def _get_assumed_credentials(account_id: str | None) -> dict | None:
+    """Get raw assumed-role credentials for a target account, or None for local."""
+    if not account_id or account_id == os.environ.get("AWS_ACCOUNT_ID", ""):
+        return None
+    # Ensure session is assumed (populates creds cache)
+    _get_assumed_session(account_id)
+    entry = _assumed_creds_cache.get(account_id)
+    if entry and datetime.now() < entry[1]:
+        return entry[0]
+    # Re-assume if expired
+    _assumed_session_cache.pop(account_id, None)
+    _assumed_creds_cache.pop(account_id, None)
+    _get_assumed_session(account_id)
+    return _assumed_creds_cache[account_id][0]
 
 
 @app.get("/accounts")

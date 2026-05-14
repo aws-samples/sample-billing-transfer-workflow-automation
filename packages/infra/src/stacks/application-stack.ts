@@ -365,7 +365,8 @@ export class ApplicationStack extends Stack {
           'bedrock:ApplyGuardrail',
         ],
         resources: [
-          `arn:aws:bedrock:${this.region}::foundation-model/*`,
+          `arn:aws:bedrock:*::foundation-model/*`,
+          `arn:aws:bedrock:${this.region}:${this.account}:inference-profile/*`,
           `arn:aws:bedrock:${this.region}:${this.account}:guardrail/*`,
         ],
       }),

@@ -683,7 +683,7 @@ async def chat(input: ChatInput) -> JsonStreamingResponse:
             yield StreamChunk(content="", chunk_type="thinking")
 
             with get_agent(session_id) as orchestrator:
-                response = await _run_with_context(orchestrator, input.message)
+                response = await _run_with_context(None, orchestrator, input.message)
                 msg = getattr(response, "message", response)
                 if isinstance(msg, dict):
                     content = msg.get("content", msg)

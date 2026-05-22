@@ -51,6 +51,40 @@ When an AWS Partner uses [Billing Transfer](https://docs.aws.amazon.com/awsaccou
 
 All dashboard, metrics, cost explorer, billing transfer, CUR management, and customer report endpoints use **boto3 directly** for both read and write operations. The `/chat` billing assistant uses [Strands Agents](https://strandsagents.com/) with the [AWS Billing & Cost Management MCP Server](https://awslabs.github.io/mcp/) spawned as a stdio subprocess, giving the AI agent access to billing tools via the Model Context Protocol.
 
+### Multi-Account Support
+
+The portal supports managing **multiple bill-receiver accounts** from a single deployment. A distributor with several billing transfer relationships across different AWS accounts can register each one and switch between them in the UI.
+
+**How it works:**
+
+1. The portal is deployed in a **central account** (the "portal account")
+2. Each bill-receiver account gets a **cross-account IAM role** (`BillingPortalCrossAccountRole`) deployed via a CloudFormation template (`docs/cross-account-role.yaml`)
+3. Account metadata is stored in a **DynamoDB table** in the portal account
+4. When a user selects an account, the frontend sends an `x-account-id` header with each request
+5. The backend uses **STS AssumeRole** to get temporary credentials for the target account (cached for 50 minutes)
+6. All boto3 calls and MCP agent sessions use the assumed credentials transparently
+
+**API endpoints:**
+
+| Endpoint | Purpose |
+|----------|---------|
+| `GET /accounts` | List registered bill-receiver accounts |
+| `POST /accounts` | Register a new account (account ID, name, role ARN) |
+| `DELETE /accounts/{id}` | Remove an account |
+| `POST /accounts/{id}/test` | Test cross-account connectivity |
+
+**Setup:** Deploy the cross-account role in each target account:
+
+```bash
+aws cloudformation deploy \
+  --template-file docs/cross-account-role.yaml \
+  --stack-name billing-portal-cross-account \
+  --parameter-overrides PortalAccountId=<portal-account-id> \
+  --capabilities CAPABILITY_NAMED_IAM
+```
+
+Then register the account in the portal UI or via the API.
+
 ## Tech Stack
 
 | Layer | Technology |

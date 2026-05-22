@@ -40,8 +40,8 @@ When an AWS Partner uses [Billing Transfer](https://docs.aws.amazon.com/awsaccou
 │  · S3 (CUR Parquet files)        │    management-mcp-server         │
 │  · Glue (catalog/crawler)        │                                  │
 │  · Budgets API                   │  MCP tools available to agent:   │
-│  · STS (cross-account assume)    │  · cost-explorer                 │
-│                                  │  · list-billing-groups           │
+│  · DynamoDB (account registry)   │  · cost-explorer                 │
+│  · STS (cross-account assume)    │  · list-billing-groups           │
 │  Used by: all dashboard,         │  · cost-reports                  │
 │  metrics, CUR, gap analysis,     │  · custom-line-items             │
 │  credit tracker, and report      │  · cost-anomaly                  │
@@ -93,7 +93,7 @@ Then register the account in the portal UI or via the API.
 | Backend | Python 3.12, FastAPI, Pydantic |
 | AI | Strands Agents, Amazon Bedrock (e.g. Claude Sonnet 4 / Amazon Nova Pro), MCP protocol |
 | Infrastructure | AWS CDK (TypeScript), Nx 22 monorepo, pnpm |
-| AWS Services | Billing Conductor, Cost Explorer, BCM Data Exports, Athena, S3, Glue, Cognito |
+| AWS Services | Billing Conductor, Cost Explorer, BCM Data Exports, Athena, S3, Glue, Cognito, DynamoDB |
 
 ## Tools & Frameworks
 
@@ -240,7 +240,8 @@ This deploys all infrastructure with proper IAM roles and permissions:
 | **S3 buckets** | CUR data storage + Athena query results (with BCM Data Exports write policy) |
 | **Glue database + crawler** | Auto-catalogs CUR Parquet data for Athena (with KMS encryption) |
 | **KMS keys** | Encryption for Glue CloudWatch logs and job bookmarks |
-| **IAM roles** | Fargate task role (billing, cost explorer, Athena, Bedrock, S3, Glue), Crawler role (S3 read, Glue, KMS, CloudWatch) |
+| **DynamoDB table** | Multi-account registry (stores registered bill-receiver account metadata) |
+| **IAM roles** | Fargate task role (billing, cost explorer, Athena, Bedrock, S3, Glue, DynamoDB), Crawler role (S3 read, Glue, KMS, CloudWatch) |
 
 #### Step 6: Create Users
 

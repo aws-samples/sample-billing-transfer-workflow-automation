@@ -30,22 +30,26 @@ When an AWS Partner uses [Billing Transfer](https://docs.aws.amazon.com/awsaccou
 │  /dashboard · /transfer-dashboard · /billing-conductor              │
 │  /finops · /gap-analysis · /credit-tracker                          │
 │  /cur-manager · /customer-reports · /chat                           │
-├──────────────────┬──────────────────┬───────────────────────────────┤
-│   MCP Server     │  Strands Agents  │  Direct AWS SDK (boto3)       │
-│   (stdio)        │  (Bedrock Claude)│                               │
-│                  │                  │  · Billing Conductor API       │
-│  · cost-explorer │  · Billing Cost  │  · BCM Data Exports API       │
-│  · list-billing- │  · Transfer KB   │  · Athena (CUR queries)       │
-│    groups        │  · AWS Knowledge │  · S3 (CUR Parquet files)     │
-│  · cost-reports  │                  │                               │
-│  · custom-line-  │                  │                               │
-│    items         │                  │                               │
-│  · cost-anomaly  │                  │                               │
-│  · budgets       │                  │                               │
-└──────────────────┴──────────────────┴───────────────────────────────┘
+├──────────────────────────────────┬──────────────────────────────────┤
+│   Direct AWS SDK (boto3)         │  Strands Agents + MCP Server     │
+│                                  │  (Chat only — /chat endpoint)    │
+│  · Billing Conductor API         │                                  │
+│  · Cost Explorer API             │  · Amazon Bedrock (e.g. Claude  │
+│  · BCM Data Exports API          │    Sonnet 4 / Amazon Nova Pro)   │
+│  · Athena (CUR queries)          │    awslabs.billing-cost-         │
+│  · S3 (CUR Parquet files)        │    management-mcp-server         │
+│  · Glue (catalog/crawler)        │                                  │
+│  · Budgets API                   │  MCP tools available to agent:   │
+│  · STS (cross-account assume)    │  · cost-explorer                 │
+│                                  │  · list-billing-groups           │
+│  Used by: all dashboard,         │  · cost-reports                  │
+│  metrics, CUR, gap analysis,     │  · custom-line-items             │
+│  credit tracker, and report      │  · cost-anomaly                  │
+│  endpoints                       │  · budgets                       │
+└──────────────────────────────────┴──────────────────────────────────┘
 ```
 
-The backend uses the [AWS Billing & Cost Management MCP Server](https://awslabs.github.io/mcp/) for read operations (cost data, billing groups, pricing plans) and direct boto3 calls for write operations (creating CUR exports, Custom Line Items) and services not yet in MCP (Athena, BCM Data Exports).
+All dashboard, metrics, cost explorer, billing transfer, CUR management, and customer report endpoints use **boto3 directly** for both read and write operations. The `/chat` billing assistant uses [Strands Agents](https://strandsagents.com/) with the [AWS Billing & Cost Management MCP Server](https://awslabs.github.io/mcp/) spawned as a stdio subprocess, giving the AI agent access to billing tools via the Model Context Protocol.
 
 ## Tech Stack
 
@@ -53,7 +57,7 @@ The backend uses the [AWS Billing & Cost Management MCP Server](https://awslabs.
 |-------|-----------|
 | Frontend | React 19, Vite 7, Cloudscape Design System, TanStack Router + Query, Tailwind CSS 4 |
 | Backend | Python 3.12, FastAPI, Pydantic |
-| AI | Strands Agents, Amazon Bedrock (Claude / Nova Pro), MCP protocol |
+| AI | Strands Agents, Amazon Bedrock (e.g. Claude Sonnet 4 / Amazon Nova Pro), MCP protocol |
 | Infrastructure | AWS CDK (TypeScript), Nx 22 monorepo, pnpm |
 | AWS Services | Billing Conductor, Cost Explorer, BCM Data Exports, Athena, S3, Glue, Cognito |
 
@@ -134,7 +138,7 @@ Natural language queries against real billing data. Floating chat widget on ever
 - [Python >= 3.12](https://www.python.org/downloads/) and [UV](https://docs.astral.sh/uv/getting-started/installation/)
 - [Docker](https://www.docker.com/) — required for building the Fargate container image during CDK deploy
 - [AWS CLI v2](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html) configured with credentials for your **bill-receiver account**
-- [Amazon Bedrock model access](https://console.aws.amazon.com/bedrock/home#/modelaccess) — enable Claude Sonnet or Nova Pro in your deployment region
+- [Amazon Bedrock model access](https://console.aws.amazon.com/bedrock/home#/modelaccess) — enable Claude Sonnet 4 or Amazon Nova Pro in your deployment region
 
 #### AWS Permissions
 

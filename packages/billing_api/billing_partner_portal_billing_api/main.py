@@ -116,7 +116,7 @@ def _cached(key: str, fn, ttl: int = _CACHE_TTL):
 
 
 # ---------------------------------------------------------------------------
-# Parallel MCP tool calls
+# Parallel boto3 calls
 # ---------------------------------------------------------------------------
 _tool_executor = ThreadPoolExecutor(max_workers=6)
 

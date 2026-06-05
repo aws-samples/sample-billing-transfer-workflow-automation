@@ -122,8 +122,11 @@ _tool_executor = ThreadPoolExecutor(max_workers=6)
 
 
 def _parallel(*fns):
-    """Run callables concurrently and return results in order."""
-    futures = [_tool_executor.submit(fn) for fn in fns]
+    """Run callables concurrently and return results in order, propagating contextvars."""
+    import contextvars
+
+    ctx = contextvars.copy_context()
+    futures = [_tool_executor.submit(ctx.run, fn) for fn in fns]
     return [f.result() for f in futures]
 
 
@@ -717,54 +720,165 @@ async def chat(input: ChatInput, request: Request) -> JsonStreamingResponse:
 # ── Pro Forma Gap Detection ─────────────────────────────────────────────────
 
 
-class GapDetail(BaseModel):
-    category: str  # SUPPORT | CREDIT | REFUND
-    my_view_amount: str
-    showback_amount: str
-    cli_amount: str
-    gap: str  # uncovered amount
+class Finding(BaseModel):
+    category: str  # SUPPORT | CREDIT | REFUND | TAX | DISCOUNT | PRICING_RULE
+    classification: str  # "actionable" | "detected" | "intentional" | "informational"
+    amount: str
+    per_account: dict[str, str]  # account_id -> amount
+    per_service: list[dict] | None = None  # [{service, amount}] — only with ?detail=service
+    support_model: str | None = None  # pass_through | fixed_fee | bundled | unset
+    existing_cli: dict | None = None  # {name, amount, type, status}
+    suggested_action: str  # "create_cli" | "partner_decision" | "configure_model" | "none"
+
+
+class CliCoverage(BaseModel):
+    name: str
+    amount: str
+    charge_type: str  # FEE | CREDIT
+    status: str  # "intentional" | "stale" | "unmatched"
+    matched_finding: str | None = None
 
 
 class BillingGroupGap(BaseModel):
     billing_group_name: str
     billing_group_arn: str
     primary_account_id: str
+    accounts: list[str] = []
     my_view_total: str
     showback_total: str
+    delta: str
     margin: str
-    gaps: list[GapDetail]
+    findings: list[Finding]
+    cli_coverage: list[CliCoverage]
     suggested_clis: list[dict]
+    service_breakdown: list[dict] = []  # [{record_type, service, amount}]
+    account_breakdown: list[dict] = []  # [{account_id, record_type, amount}]
+    status: str  # "covered" | "action_needed" | "configure" | "no_data"
 
 
 class GapAnalysisData(BaseModel):
     billing_groups: list[BillingGroupGap]
     total_uncovered: str
+    total_detected_credits: str = "0.00"
+    period: str = ""
+
+
+def _get_billing_views() -> dict[str, list[dict]]:
+    """Get all billing views grouped by type."""
+    billing = _boto_session().client("billing", region_name="us-east-1")
+    views: dict[str, list[dict]] = {"PRIMARY": [], "BILLING_TRANSFER": [], "BILLING_TRANSFER_SHOWBACK": []}
+    try:
+        resp = billing.list_billing_views(billingViewTypes=["PRIMARY", "BILLING_TRANSFER", "BILLING_TRANSFER_SHOWBACK"])
+        for v in resp.get("billingViews", []):
+            vtype = v.get("billingViewType", "")
+            if vtype in views:
+                views[vtype].append(v)
+    except Exception as e:
+        logger.error(f"ListBillingViews error: {e}")
+    return views
+
+
+def _get_cost_by_record_type(
+    period_start: str, period_end: str, billing_view_arn: str | None = None
+) -> dict[str, dict[str, float]]:
+    """Query Cost Explorer grouped by LINKED_ACCOUNT + RECORD_TYPE. Returns {account_id: {record_type: amount}}."""
+    ce = _boto_session().client("ce")
+    params = {
+        "TimePeriod": {"Start": period_start, "End": period_end},
+        "Granularity": "MONTHLY",
+        "Metrics": ["UnblendedCost"],
+        "GroupBy": [
+            {"Type": "DIMENSION", "Key": "LINKED_ACCOUNT"},
+            {"Type": "DIMENSION", "Key": "RECORD_TYPE"},
+        ],
+    }
+    if billing_view_arn:
+        params["BillingViewArn"] = billing_view_arn
+
+    result: dict[str, dict[str, float]] = {}
+    try:
+        resp = ce.get_cost_and_usage(**params)
+        for period in resp.get("ResultsByTime", []):
+            for g in period.get("Groups", []):
+                acct = g["Keys"][0]
+                record_type = g["Keys"][1]
+                amt = float(g["Metrics"]["UnblendedCost"]["Amount"])
+                result.setdefault(acct, {})[record_type] = result.get(acct, {}).get(record_type, 0) + amt
+    except Exception as e:
+        logger.warning(f"GetCostAndUsage (RECORD_TYPE) error: {e}")
+    return result
+
+
+def _get_showback_costs(showback_arns: list[dict], period_start: str, period_end: str) -> dict[str, float]:
+    """Query each BILLING_TRANSFER_SHOWBACK view to get pro forma total per source account."""
+    ce = _boto_session().client("ce")
+    result: dict[str, float] = {}  # source_account_id -> showback total
+    for view in showback_arns:
+        arn = view.get("arn", "")
+        source = view.get("sourceAccountId", "")
+        if not arn or not source:
+            continue
+        try:
+            resp = ce.get_cost_and_usage(
+                BillingViewArn=arn,
+                TimePeriod={"Start": period_start, "End": period_end},
+                Granularity="MONTHLY",
+                Metrics=["UnblendedCost"],
+            )
+            total = 0.0
+            for period in resp.get("ResultsByTime", []):
+                amt = float(period.get("Total", {}).get("UnblendedCost", {}).get("Amount", "0"))
+                total += amt
+            if total != 0:
+                result[source] = result.get(source, 0) + total
+        except Exception as e:
+            logger.warning(f"Showback view query error for {source}: {e}")
+    return result
+
+
+def _get_transfer_costs(transfer_arns: list[dict], period_start: str, period_end: str) -> dict[str, dict[str, float]]:
+    """Query each BILLING_TRANSFER view grouped by RECORD_TYPE. Returns {source_account: {record_type: amount}}."""
+    ce = _boto_session().client("ce")
+    result: dict[str, dict[str, float]] = {}
+    for view in transfer_arns:
+        arn = view.get("arn", "")
+        source = view.get("sourceAccountId", "")
+        if not arn or not source:
+            continue
+        try:
+            resp = ce.get_cost_and_usage(
+                BillingViewArn=arn,
+                TimePeriod={"Start": period_start, "End": period_end},
+                Granularity="MONTHLY",
+                Metrics=["UnblendedCost"],
+                GroupBy=[{"Type": "DIMENSION", "Key": "RECORD_TYPE"}],
+            )
+            for period in resp.get("ResultsByTime", []):
+                for g in period.get("Groups", []):
+                    rt = g["Keys"][0]
+                    amt = float(g["Metrics"]["UnblendedCost"]["Amount"])
+                    result.setdefault(source, {})[rt] = result.get(source, {}).get(rt, 0) + amt
+        except Exception as e:
+            logger.warning(f"Transfer view query error for {source}: {e}")
+    return result
 
 
 def _fetch_gap_analysis() -> GapAnalysisData:
-    """Compare My View vs Showback per billing group and identify uncovered gaps."""
-    billing_groups = _fetch_billing_groups()
-    bg_map = {bg.arn: bg for bg in billing_groups}
+    """Compare My View (BILLING_TRANSFER) vs Showback (BILLING_TRANSFER_SHOWBACK) per customer
+    and classify the delta into findings with per-account actual amounts."""
 
+    now = datetime.now()
+    period_start = (now.replace(day=1) - timedelta(days=1)).replace(day=1).strftime("%Y-%m-%d")
+    period_end = now.replace(day=1).strftime("%Y-%m-%d")
+    period_label = (now.replace(day=1) - timedelta(days=1)).strftime("%Y-%m")
+
+    # Step 1: Get billing views
+    views = _cached("billing_views", _get_billing_views)
+    transfer_views = views.get("BILLING_TRANSFER", [])
+    showback_views = views.get("BILLING_TRANSFER_SHOWBACK", [])
+
+    # Step 2: Get existing CLIs from Billing Conductor
     bc = _boto_session().client("billingconductor")
-    reports = []
-    try:
-        paginator = bc.get_paginator("list_billing_group_cost_reports")
-        for page in paginator.paginate():
-            reports.extend(page.get("BillingGroupCostReports", []))
-    except Exception as e:
-        logger.error(f"gap_analysis cost reports error: {e}")
-
-    if all(float(r.get("AWSCost", 0)) == 0 for r in reports):
-        prev = (datetime.now() - timedelta(days=1)).strftime("%Y-%m")
-        reports = []
-        try:
-            for page in paginator.paginate(BillingPeriod=prev):
-                reports.extend(page.get("BillingGroupCostReports", []))
-        except Exception:
-            pass
-
-    # Get existing CLIs
     all_clis = []
     try:
         cli_paginator = bc.get_paginator("list_custom_line_items")
@@ -773,193 +887,406 @@ def _fetch_gap_analysis() -> GapAnalysisData:
     except Exception:
         pass
 
-    # Get support costs from Cost Explorer
-    ce = _boto_session().client("ce")
-    now = datetime.now()
-    prev_start = (now.replace(day=1) - timedelta(days=1)).replace(day=1).strftime("%Y-%m-%d")
-    month_start = now.replace(day=1).strftime("%Y-%m-%d")
-    support_costs: dict = {}
-    try:
-        resp = ce.get_cost_and_usage(
-            TimePeriod={"Start": prev_start, "End": month_start},
-            Granularity="MONTHLY",
-            Metrics=["UnblendedCost"],
-            GroupBy=[{"Type": "DIMENSION", "Key": "SERVICE"}],
-        )
-        results = resp.get("ResultsByTime", [])
-        if results:
-            for g in results[0].get("Groups", []):
-                svc = g.get("Keys", [""])[0]
-                amt = float(g.get("Metrics", {}).get("UnblendedCost", {}).get("Amount", "0"))
-                if "support" in svc.lower() and amt > 0:
-                    support_costs["total"] = support_costs.get("total", 0) + amt
-    except Exception as e:
-        logger.warning(f"gap_analysis support detection error: {e}")
+    # Step 3: Get billing groups for mapping
+    billing_groups = _cached("billing_groups", _fetch_billing_groups)
+    bg_by_account: dict[str, BillingGroup] = {}
+    for bg in billing_groups:
+        bg_by_account[bg.primary_account_id] = bg
 
-    # Get credit amounts
-    credit_total = 0.0
-    try:
-        resp = ce.get_cost_and_usage(
-            TimePeriod={"Start": prev_start, "End": month_start},
-            Granularity="MONTHLY",
-            Metrics=["UnblendedCost"],
-            Filter={"Dimensions": {"Key": "RECORD_TYPE", "Values": ["Credit", "Refund"]}},
-        )
-        results = resp.get("ResultsByTime", [])
-        if results:
-            amt = float(results[0].get("Total", {}).get("UnblendedCost", {}).get("Amount", "0"))
-            credit_total = abs(amt)
-    except Exception as e:
-        logger.warning(f"gap_analysis credit detection error: {e}")
+    # Step 4: Query both views (parallel when possible, sequential fallback)
+    def _get_transfers():
+        return _get_transfer_costs(transfer_views, period_start, period_end)
 
-    # Analyze each billing group
+    def _get_showbacks():
+        return _get_showback_costs(showback_views, period_start, period_end)
+
+    try:
+        transfer_data, showback_data = _parallel(_get_transfers, _get_showbacks)
+    except RuntimeError:
+        transfer_data = _get_transfers()
+        showback_data = _get_showbacks()
+
+    # Step 5: Build findings per source account (customer org)
+    # Deduplicate by source account (multiple views may exist for same source)
+    all_sources = set()
+    for v in transfer_views:
+        src = v.get("sourceAccountId", "")
+        if src:
+            all_sources.add(src)
+
     total_uncovered = 0.0
+    total_detected_credits = 0.0
     bg_gaps = []
 
-    for r in reports:
-        arn = r.get("Arn", "")
-        bg = bg_map.get(arn)
-        if not bg:
-            continue
+    for source_acct in sorted(all_sources):
+        # Get the transfer view breakdown (My View of this customer)
+        record_types = transfer_data.get(source_acct, {})
+        my_view_total = sum(record_types.values())
+        showback_total = showback_data.get(source_acct, 0.0)
+        delta = my_view_total - showback_total
 
-        aws_cost = float(r.get("AWSCost", 0))
-        proforma = float(r.get("ProformaCost", 0))
-        margin_val = float(r.get("Margin", 0))
+        if my_view_total == 0 and showback_total == 0:
+            continue  # No data for this customer
+
+        # Find matching billing group
+        bg = bg_by_account.get(source_acct)
+        bg_name = bg.name if bg else f"Customer_{source_acct}"
+        bg_arn = bg.arn if bg else ""
+
+        # Classify each non-Usage RECORD_TYPE as a finding
+        findings: list[Finding] = []
+        suggested_clis: list[dict] = []
+
+        support_amt = record_types.get("Support", 0.0)
+        credit_amt = record_types.get("Credit", 0.0)
+        refund_amt = record_types.get("Refund", 0.0)
+        tax_amt = record_types.get("Tax", 0.0)
+        discount_amt = record_types.get("Bundled Discount", 0.0) + record_types.get("Distributor Discount", 0.0)
 
         # Find CLIs for this billing group
-        bg_clis = [c for c in all_clis if c.get("BillingGroupArn") == arn]
-        support_cli_total = sum(
-            abs(float(c.get("ChargeDetails", {}).get("Flat", {}).get("ChargeValue", 0)))
-            for c in bg_clis
-            if "support" in c.get("Name", "").lower() or "support" in c.get("Description", "").lower()
-        )
-        credit_cli_total = sum(
-            abs(float(c.get("ChargeDetails", {}).get("Flat", {}).get("ChargeValue", 0)))
-            for c in bg_clis
-            if c.get("ChargeDetails", {}).get("Type") == "CREDIT" or "credit" in c.get("Name", "").lower()
-        )
+        bg_clis = [c for c in all_clis if c.get("BillingGroupArn") == bg_arn] if bg_arn else []
 
-        # Estimate per-BG share of support/credits (proportional to cost)
-        total_aws = sum(float(x.get("AWSCost", 0)) for x in reports)
-        cost_share = aws_cost / total_aws if total_aws > 0 else 0
-        bg_support = support_costs.get("total", 0) * cost_share
-        bg_credits = credit_total * cost_share
+        cli_coverage: list[CliCoverage] = []
+        support_cli_total = 0.0
+        credit_cli_total = 0.0
 
-        gaps = []
-        suggested = []
+        for c in bg_clis:
+            c_name = c.get("Name", "")
+            charge = c.get("ChargeDetails", {})
+            c_type = charge.get("Type", "FEE")
+            flat_val = abs(float(charge.get("Flat", {}).get("ChargeValue", 0))) if charge.get("Flat") else 0
+            c_amount = flat_val
+            matched = None
+            status = "unmatched"
 
-        # Support gap
-        support_gap = bg_support - support_cli_total
-        if bg_support > 0.01:
-            gaps.append(
-                GapDetail(
+            if "support" in c_name.lower() or "support" in c.get("Description", "").lower():
+                matched = "SUPPORT"
+                support_cli_total += c_amount
+                status = "intentional"
+            elif c_type == "CREDIT" or "credit" in c_name.lower():
+                matched = "CREDIT"
+                credit_cli_total += c_amount
+                status = "intentional"
+
+            cli_coverage.append(
+                CliCoverage(
+                    name=c_name,
+                    amount=f"{c_amount:.2f}",
+                    charge_type=c_type,
+                    status=status,
+                    matched_finding=matched,
+                )
+            )
+
+        # SUPPORT finding
+        if abs(support_amt) > 0.01:
+            existing = None
+            classification = "actionable"
+            suggested_action = "create_cli"
+
+            if support_cli_total > 0:
+                existing = {
+                    "name": "existing",
+                    "amount": f"{support_cli_total:.2f}",
+                    "type": "FEE",
+                    "status": "intentional",
+                }
+                # If CLI exists, it's an intentional policy — don't flag as gap
+                classification = "intentional"
+                suggested_action = "none"
+
+            findings.append(
+                Finding(
                     category="SUPPORT",
-                    my_view_amount=f"{bg_support:.2f}",
-                    showback_amount="0.00",
-                    cli_amount=f"{support_cli_total:.2f}",
-                    gap=f"{max(support_gap, 0):.2f}",
+                    classification=classification,
+                    amount=f"{support_amt:.2f}",
+                    per_account={source_acct: f"{support_amt:.2f}"},
+                    support_model="unset" if support_cli_total == 0 else "fixed_fee",
+                    existing_cli=existing,
+                    suggested_action=suggested_action,
                 )
             )
-            if support_gap > 0.01:
-                total_uncovered += support_gap
-                suggested.append(
+
+            if classification == "actionable":
+                total_uncovered += abs(support_amt)
+                suggested_clis.append(
                     {
-                        "name": f"Support-{bg.name}",
-                        "description": f"AWS Support charges for {bg.name}",
-                        "billing_group_arn": arn,
+                        "name": f"Support-{bg_name}",
+                        "description": f"AWS Support pass-through for {bg_name}",
+                        "billing_group_arn": bg_arn,
                         "charge_type": "FEE",
-                        "flat_amount": round(support_gap, 2),
+                        "flat_amount": round(abs(support_amt), 2),
                     }
                 )
 
-        # Credit gap
-        credit_gap = bg_credits - credit_cli_total
-        if bg_credits > 0.01:
-            gaps.append(
-                GapDetail(
+        # CREDIT finding — always "detected", never auto-gap
+        if abs(credit_amt) > 0.01:
+            total_detected_credits += abs(credit_amt)
+            existing = None
+            if credit_cli_total > 0:
+                existing = {
+                    "name": "existing",
+                    "amount": f"{credit_cli_total:.2f}",
+                    "type": "CREDIT",
+                    "status": "intentional",
+                }
+
+            findings.append(
+                Finding(
                     category="CREDIT",
-                    my_view_amount=f"{bg_credits:.2f}",
-                    showback_amount="0.00",
-                    cli_amount=f"{credit_cli_total:.2f}",
-                    gap=f"{max(credit_gap, 0):.2f}",
+                    classification="detected",
+                    amount=f"{credit_amt:.2f}",
+                    per_account={source_acct: f"{credit_amt:.2f}"},
+                    existing_cli=existing,
+                    suggested_action="partner_decision",
                 )
             )
-            if credit_gap > 0.01:
-                total_uncovered += credit_gap
-                suggested.append(
-                    {
-                        "name": f"Credit-{bg.name}",
-                        "description": f"AWS credits pass-through for {bg.name}",
-                        "billing_group_arn": arn,
-                        "charge_type": "CREDIT",
-                        "flat_amount": round(-credit_gap, 2),
-                    }
+
+        # REFUND finding — detected, partner decides
+        if abs(refund_amt) > 0.01:
+            findings.append(
+                Finding(
+                    category="REFUND",
+                    classification="detected",
+                    amount=f"{refund_amt:.2f}",
+                    per_account={source_acct: f"{refund_amt:.2f}"},
+                    existing_cli=None,
+                    suggested_action="partner_decision",
                 )
+            )
+
+        # TAX — informational only
+        if abs(tax_amt) > 0.01:
+            findings.append(
+                Finding(
+                    category="TAX",
+                    classification="informational",
+                    amount=f"{tax_amt:.2f}",
+                    per_account={source_acct: f"{tax_amt:.2f}"},
+                    existing_cli=None,
+                    suggested_action="none",
+                )
+            )
+
+        # DISCOUNT — informational
+        if abs(discount_amt) > 0.01:
+            findings.append(
+                Finding(
+                    category="DISCOUNT",
+                    classification="informational",
+                    amount=f"{discount_amt:.2f}",
+                    per_account={source_acct: f"{discount_amt:.2f}"},
+                    existing_cli=None,
+                    suggested_action="none",
+                )
+            )
+
+        # Determine status
+        actionable_count = sum(1 for f in findings if f.classification == "actionable")
+        unset_count = sum(1 for f in findings if f.support_model == "unset")
+        if actionable_count > 0:
+            status = "action_needed"
+        elif unset_count > 0:
+            status = "configure"
+        else:
+            status = "covered"
 
         bg_gaps.append(
             BillingGroupGap(
-                billing_group_name=bg.name,
-                billing_group_arn=arn,
-                primary_account_id=bg.primary_account_id,
-                my_view_total=f"{aws_cost:.2f}",
-                showback_total=f"{proforma:.2f}",
-                margin=f"{margin_val:.2f}",
-                gaps=gaps,
-                suggested_clis=suggested,
+                billing_group_name=bg_name,
+                billing_group_arn=bg_arn,
+                primary_account_id=source_acct,
+                accounts=[source_acct],
+                my_view_total=f"{my_view_total:.2f}",
+                showback_total=f"{showback_total:.2f}",
+                delta=f"{delta:.2f}",
+                margin=f"{showback_total - my_view_total:.2f}",
+                findings=findings,
+                cli_coverage=cli_coverage,
+                suggested_clis=suggested_clis,
+                status=status,
             )
         )
 
     return GapAnalysisData(
         billing_groups=bg_gaps,
         total_uncovered=f"{total_uncovered:.2f}",
+        total_detected_credits=f"{total_detected_credits:.2f}",
+        period=period_label,
     )
+
+
+def _fetch_service_drill_down() -> dict[str, dict[str, list[dict]]]:
+    """Get per-service breakdown grouped by RECORD_TYPE + SERVICE.
+    Returns {source_account: {record_type: [{service, amount}]}}"""
+    views = _cached("billing_views", _get_billing_views)
+    transfer_views = views.get("BILLING_TRANSFER", [])
+
+    now = datetime.now()
+    period_start = (now.replace(day=1) - timedelta(days=1)).replace(day=1).strftime("%Y-%m-%d")
+    period_end = now.replace(day=1).strftime("%Y-%m-%d")
+
+    ce = _boto_session().client("ce")
+    result: dict[str, dict[str, list[dict]]] = {}
+
+    for view in transfer_views:
+        arn = view.get("arn", "")
+        source = view.get("sourceAccountId", "")
+        if not arn or not source:
+            continue
+        try:
+            resp = ce.get_cost_and_usage(
+                BillingViewArn=arn,
+                TimePeriod={"Start": period_start, "End": period_end},
+                Granularity="MONTHLY",
+                Metrics=["UnblendedCost"],
+                GroupBy=[
+                    {"Type": "DIMENSION", "Key": "RECORD_TYPE"},
+                    {"Type": "DIMENSION", "Key": "SERVICE"},
+                ],
+            )
+            acct_data: dict[str, list[dict]] = {}
+            for period in resp.get("ResultsByTime", []):
+                for g in period.get("Groups", []):
+                    rt = g["Keys"][0]
+                    svc = g["Keys"][1]
+                    amt = float(g["Metrics"]["UnblendedCost"]["Amount"])
+                    if abs(amt) > 0.001:
+                        acct_data.setdefault(rt, []).append({"service": svc, "amount": f"{amt:.2f}"})
+            if acct_data:
+                result[source] = acct_data
+        except Exception as e:
+            logger.warning(f"Service drill-down error for {source}: {e}")
+
+    return result
+
+
+def _fetch_account_drill_down() -> dict[str, list[dict]]:
+    """Get per-linked-account breakdown grouped by LINKED_ACCOUNT + RECORD_TYPE.
+    Returns {source_account: [{account_id, record_type, amount}]}"""
+    views = _cached("billing_views", _get_billing_views)
+    transfer_views = views.get("BILLING_TRANSFER", [])
+
+    now = datetime.now()
+    period_start = (now.replace(day=1) - timedelta(days=1)).replace(day=1).strftime("%Y-%m-%d")
+    period_end = now.replace(day=1).strftime("%Y-%m-%d")
+
+    ce = _boto_session().client("ce")
+    result: dict[str, list[dict]] = {}
+
+    for view in transfer_views:
+        arn = view.get("arn", "")
+        source = view.get("sourceAccountId", "")
+        if not arn or not source:
+            continue
+        try:
+            resp = ce.get_cost_and_usage(
+                BillingViewArn=arn,
+                TimePeriod={"Start": period_start, "End": period_end},
+                Granularity="MONTHLY",
+                Metrics=["UnblendedCost"],
+                GroupBy=[
+                    {"Type": "DIMENSION", "Key": "LINKED_ACCOUNT"},
+                    {"Type": "DIMENSION", "Key": "RECORD_TYPE"},
+                ],
+            )
+            entries: list[dict] = []
+            for period in resp.get("ResultsByTime", []):
+                for g in period.get("Groups", []):
+                    acct = g["Keys"][0]
+                    rt = g["Keys"][1]
+                    amt = float(g["Metrics"]["UnblendedCost"]["Amount"])
+                    if abs(amt) > 0.001:
+                        entries.append({"account_id": acct, "record_type": rt, "amount": f"{amt:.2f}"})
+            if entries:
+                result[source] = entries
+        except Exception as e:
+            logger.warning(f"Account drill-down error for {source}: {e}")
+
+    return result
 
 
 @app.get("/gap-analysis")
 @tracer.capture_method
 async def gap_analysis(request: Request, demo: bool = False) -> GapAnalysisData:
-    """Detect pro forma gaps. Pass ?demo=true to inject simulated gaps for testing."""
+    """Detect pro forma gaps using Billing Views API.
+    Pass ?demo=true to inject simulated support/credit findings for testing."""
     data = await _run_with_context(_account_from_request(request), _fetch_gap_analysis)
+    # Always attach per-service breakdown
+    service_data = await _run_with_context(_account_from_request(request), _fetch_service_drill_down)
+    account_data = await _run_with_context(_account_from_request(request), _fetch_account_drill_down)
+    for bg in data.billing_groups:
+        bg_services = service_data.get(bg.primary_account_id, {})
+        for f in bg.findings:
+            f.per_service = bg_services.get(f.category, [])
+        # Full service breakdown at billing group level
+        all_services = []
+        for rt, svcs in bg_services.items():
+            for s in svcs:
+                all_services.append({"record_type": rt, "service": s["service"], "amount": s["amount"]})
+        bg.service_breakdown = all_services
+        # Per-linked-account breakdown
+        bg.account_breakdown = account_data.get(bg.primary_account_id, [])
     if demo:
-        # Inject simulated gaps for demo/testing
-        for bg in data.billing_groups:
-            aws = float(bg.my_view_total)
-            if aws > 0:
-                support_amt = round(aws * 0.10, 2)  # simulate 10% support
-                credit_amt = round(aws * 0.05, 2)  # simulate 5% credits
-                bg.gaps = [
-                    GapDetail(
-                        category="SUPPORT",
-                        my_view_amount=f"{support_amt:.2f}",
-                        showback_amount="0.00",
-                        cli_amount="0.00",
-                        gap=f"{support_amt:.2f}",
-                    ),
-                    GapDetail(
+        # Inject realistic findings for demo (since test accounts lack support/credits)
+        # Support is org-level (fixed share), credits are account-specific
+        demo_scenarios = [
+            {"support": 1250.00, "credit": 5000.00},  # Customer 1: has EDP credit
+            {"support": 875.00, "credit": 0},  # Customer 2: no credits
+        ]
+        for i, bg in enumerate(data.billing_groups):
+            scenario = demo_scenarios[i % len(demo_scenarios)]
+            support_amt = scenario["support"]
+            credit_amt = scenario["credit"]
+            bg.findings = [
+                Finding(
+                    category="SUPPORT",
+                    classification="actionable",
+                    amount=f"{support_amt:.2f}",
+                    per_account={bg.primary_account_id: f"{support_amt:.2f}"},
+                    support_model="unset",
+                    existing_cli=None,
+                    suggested_action="create_cli",
+                ),
+            ]
+            bg.suggested_clis = [
+                {
+                    "name": f"Support-{bg.billing_group_name}",
+                    "description": f"AWS Enterprise Support for {bg.billing_group_name}",
+                    "billing_group_arn": bg.billing_group_arn,
+                    "charge_type": "FEE",
+                    "flat_amount": support_amt,
+                },
+            ]
+            if credit_amt > 0:
+                bg.findings.append(
+                    Finding(
                         category="CREDIT",
-                        my_view_amount=f"{credit_amt:.2f}",
-                        showback_amount="0.00",
-                        cli_amount="0.00",
-                        gap=f"{credit_amt:.2f}",
-                    ),
-                ]
-                bg.suggested_clis = [
-                    {
-                        "name": f"Support-{bg.billing_group_name}",
-                        "description": f"AWS Business Support for {bg.billing_group_name}",
-                        "billing_group_arn": bg.billing_group_arn,
-                        "charge_type": "FEE",
-                        "flat_amount": support_amt,
-                    },
-                    {
-                        "name": f"Credit-{bg.billing_group_name}",
-                        "description": f"AWS promotional credits for {bg.billing_group_name}",
-                        "billing_group_arn": bg.billing_group_arn,
-                        "charge_type": "CREDIT",
-                        "flat_amount": round(-credit_amt, 2),
-                    },
-                ]
-        data.total_uncovered = f"{sum(float(g.gap) for bg in data.billing_groups for g in bg.gaps):.2f}"
+                        classification="detected",
+                        amount=f"-{credit_amt:.2f}",
+                        per_account={bg.primary_account_id: f"-{credit_amt:.2f}"},
+                        existing_cli=None,
+                        suggested_action="partner_decision",
+                    )
+                )
+            bg.delta = f"{support_amt:.2f}"
+            bg.status = "action_needed"
+            # Inject service_breakdown for percentage mode table
+            demo_breakdown = [
+                {"record_type": "SUPPORT", "service": "AWS Support (Enterprise)", "amount": f"{support_amt:.2f}"},
+            ]
+            if credit_amt > 0:
+                demo_breakdown.append(
+                    {"record_type": "CREDIT", "service": "EDP Discount", "amount": f"-{credit_amt:.2f}"}
+                )
+            # Keep existing Usage breakdown and add demo items
+            bg.service_breakdown = bg.service_breakdown + demo_breakdown
+        data.total_uncovered = f"{
+            sum(
+                float(f.amount) for bg in data.billing_groups for f in bg.findings if f.classification == 'actionable'
+            ):.2f}"
+        data.total_detected_credits = f"{
+            sum(abs(float(f.amount)) for bg in data.billing_groups for f in bg.findings if f.category == 'CREDIT'):.2f}"
     return data
 
 
@@ -968,7 +1295,12 @@ class ApplyCliInput(BaseModel):
     description: str
     billing_group_arn: str
     charge_type: str  # FEE | CREDIT
-    flat_amount: float
+    flat_amount: float | None = None  # For flat CLIs
+    percentage_value: float | None = None  # For percentage CLIs (e.g. 10.0)
+    recurring: bool = False  # True = no end date, False = current month only
+    service_filter: str | None = None  # Service code for scoped percentage CLIs
+    itemized: bool = False  # Itemized computation rule (costs partner)
+    presentation_service: str | None = None  # Service display name (costs partner)
 
 
 class ApplyCliResult(BaseModel):
@@ -990,25 +1322,52 @@ def _apply_cli(cli: ApplyCliInput) -> ApplyCliResult:
     """Create a single custom line item in Billing Conductor."""
     bc = _boto_session().client("billingconductor")
 
-    # Billing period = current month (CLIs apply to current billing period)
     billing_period = datetime.now().strftime("%Y-%m")
 
-    charge_details = {
-        "Type": cli.charge_type,
-        "Flat": {"ChargeValue": abs(cli.flat_amount)},
-    }
+    # Build ChargeDetails: flat or percentage
+    if cli.percentage_value is not None:
+        charge_details: dict = {
+            "Type": cli.charge_type,
+            "Percentage": {"PercentageValue": cli.percentage_value},
+        }
+        if cli.service_filter:
+            charge_details["LineItemFilters"] = [
+                {
+                    "Attribute": "LINE_ITEM_TYPE",
+                    "MatchOption": "NOT_EQUAL",
+                    "Values": [""],
+                }
+            ]
+    else:
+        charge_details = {
+            "Type": cli.charge_type,
+            "Flat": {"ChargeValue": abs(cli.flat_amount or 0)},
+        }
+
+    # BillingPeriodRange: recurring = no end date
+    period_range: dict = {"InclusiveStartBillingPeriod": billing_period}
+    if not cli.recurring:
+        now = datetime.now()
+        end_period = f"{now.year + 1}-01" if now.month == 12 else f"{now.year}-{now.month + 1:02d}"
+        period_range["ExclusiveEndBillingPeriod"] = end_period
 
     try:
-        bc.create_custom_line_item(
-            Name=cli.name,
-            Description=cli.description,
-            BillingGroupArn=cli.billing_group_arn,
-            BillingPeriodRange={
-                "InclusiveStartBillingPeriod": billing_period,
-            },
-            ChargeDetails=charge_details,
-        )
-        return ApplyCliResult(success=True, message=f"Created '{cli.name}'")
+        params: dict = {
+            "Name": cli.name,
+            "Description": cli.description,
+            "BillingGroupArn": cli.billing_group_arn,
+            "BillingPeriodRange": period_range,
+            "ChargeDetails": charge_details,
+        }
+        # Optional: Computation rule (ITEMIZED costs partner)
+        if cli.itemized:
+            params["ComputationRule"] = "ITEMIZED"
+        # Optional: Presentation details (custom service display costs partner)
+        if cli.presentation_service and cli.presentation_service != "AWSBillingConductor":
+            params["PresentationDetails"] = {"Service": cli.presentation_service}
+        bc.create_custom_line_item(**params)
+        duration = "recurring" if cli.recurring else "one month"
+        return ApplyCliResult(success=True, message=f"Created '{cli.name}' ({duration})")
     except Exception as e:
         logger.error(f"create_custom_line_item error: {e}")
         return ApplyCliResult(success=False, message=f"Failed '{cli.name}': {str(e)}")

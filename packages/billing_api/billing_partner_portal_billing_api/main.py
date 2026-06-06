@@ -125,8 +125,7 @@ def _parallel(*fns):
     """Run callables concurrently and return results in order, propagating contextvars."""
     import contextvars
 
-    ctx = contextvars.copy_context()
-    futures = [_tool_executor.submit(ctx.run, fn) for fn in fns]
+    futures = [_tool_executor.submit(contextvars.copy_context().run, fn) for fn in fns]
     return [f.result() for f in futures]
 
 
@@ -925,8 +924,7 @@ def _fetch_gap_analysis() -> GapAnalysisData:
         showback_total = showback_data.get(source_acct, 0.0)
         delta = my_view_total - showback_total
 
-        if my_view_total == 0 and showback_total == 0:
-            continue  # No data for this customer
+        no_data = my_view_total == 0 and showback_total == 0
 
         # Find matching billing group
         bg = bg_by_account.get(source_acct)
@@ -1084,7 +1082,9 @@ def _fetch_gap_analysis() -> GapAnalysisData:
         # Determine status
         actionable_count = sum(1 for f in findings if f.classification == "actionable")
         unset_count = sum(1 for f in findings if f.support_model == "unset")
-        if actionable_count > 0:
+        if no_data:
+            status = "no_data"
+        elif actionable_count > 0:
             status = "action_needed"
         elif unset_count > 0:
             status = "configure"

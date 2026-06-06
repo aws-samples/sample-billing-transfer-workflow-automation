@@ -13,7 +13,6 @@ import {
   PieChart,
   Tabs,
   Badge,
-  ExpandableSection,
   Button,
   Alert,
   Flashbar,
@@ -165,6 +164,7 @@ function PartnerDashboard() {
   const [conductorData, setConductorData] =
     useState<BillingConductorData | null>(null);
   const [finOps, setFinOps] = useState<FinOpsData | null>(null);
+  const [gapData, setGapData] = useState<any>(null);
   const [creditTracker, setCreditTracker] = useState<CreditTrackerData | null>(
     null,
   );
@@ -294,6 +294,26 @@ function PartnerDashboard() {
             })),
             creditsAmount: json.credits_amount ?? '0.00',
             anomalyCount: json.anomaly_count ?? 0,
+          });
+        }
+      })
+      .catch(() => {
+        /* ignore */
+      });
+
+    // Fetch gap analysis data for coverage section
+    apiFetch(`/gap-analysis`)
+      .then((r) => r.json())
+      .then((json) => {
+        if (!cancelled) {
+          setGapData({
+            billingGroups: (json.billing_groups || []).map((bg: any) => ({
+              billingGroupName: bg.billing_group_name,
+              status: bg.status,
+              findings: bg.findings || [],
+              cliCoverage: bg.cli_coverage || [],
+              serviceBreakdown: bg.service_breakdown || [],
+            })),
           });
         }
       })
@@ -623,7 +643,7 @@ function PartnerDashboard() {
             header={
               <Header
                 variant="h2"
-                description="Checks whether support charges, credits, and refunds are modeled as Custom Line Items"
+                description="Based on detected RECORD_TYPE findings from Cost Explorer"
                 actions={<Link href="/gap-analysis">View gap analysis →</Link>}
               >
                 Pro forma coverage
@@ -634,85 +654,48 @@ function PartnerDashboard() {
               columnDefinitions={[
                 {
                   id: 'bg',
-                  header: 'Billing group',
+                  header: 'Customer',
                   cell: (item: any) => <Box fontWeight="bold">{item.name}</Box>,
                 },
                 {
-                  id: 'support',
-                  header: 'Support charges',
+                  id: 'status',
+                  header: 'Status',
                   cell: (item: any) =>
-                    item.hasSupport ? (
-                      <StatusIndicator type="success">Modeled</StatusIndicator>
-                    ) : (
-                      <StatusIndicator type="error">
-                        Not configured
-                      </StatusIndicator>
-                    ),
-                },
-                {
-                  id: 'credits',
-                  header: 'Credits',
-                  cell: (item: any) =>
-                    item.hasCredits ? (
-                      <StatusIndicator type="success">Modeled</StatusIndicator>
-                    ) : (
+                    item.status === 'covered' ? (
+                      <StatusIndicator type="success">Covered</StatusIndicator>
+                    ) : item.status === 'action_needed' ? (
                       <StatusIndicator type="warning">
-                        Not configured
+                        Action needed
                       </StatusIndicator>
+                    ) : (
+                      <StatusIndicator type="stopped">No data</StatusIndicator>
                     ),
                 },
                 {
-                  id: 'coverage',
-                  header: 'Coverage',
-                  cell: (item: any) => {
-                    const checks = [item.hasSupport, item.hasCredits];
-                    const covered = checks.filter(Boolean).length;
-                    const pct = Math.round((covered / checks.length) * 100);
-                    return (
-                      <ProgressBar
-                        value={pct}
-                        status={pct === 100 ? 'success' : 'in-progress'}
-                      />
-                    );
-                  },
+                  id: 'findings',
+                  header: 'Findings',
+                  cell: (item: any) =>
+                    item.findingsCount > 0
+                      ? `${item.findingsCount} finding(s)`
+                      : '—',
                 },
                 {
-                  id: 'action',
-                  header: 'Action needed',
-                  cell: (item: any) => (
-                    <Box color="text-body-secondary" fontSize="body-s">
-                      {item.action}
-                    </Box>
-                  ),
+                  id: 'clis',
+                  header: 'CLIs',
+                  cell: (item: any) =>
+                    item.cliCount > 0 ? `${item.cliCount} CLI(s)` : '—',
                 },
               ]}
-              items={transferData.transfers.map((t) => {
-                const bgClis = conductorData.customLineItems.filter(
-                  (c) => c.billingGroupName === t.billSourceName,
-                );
-                const hasSupport = bgClis.some(
-                  (c) =>
-                    c.name.toLowerCase().includes('support') ||
-                    c.description.toLowerCase().includes('support'),
-                );
-                const hasCredits = bgClis.some(
-                  (c) =>
-                    c.chargeType === 'CREDIT' ||
-                    c.name.toLowerCase().includes('credit'),
-                );
-                const actions = [];
-                if (!hasSupport) actions.push('Add support charge CLI');
-                if (!hasCredits) actions.push('Add credit CLI');
-                return {
-                  name: t.billSourceName,
-                  hasSupport,
-                  hasCredits,
-                  action: actions.length > 0 ? actions.join('; ') : '—',
-                };
-              })}
+              items={(gapData?.billingGroups || []).map((bg: any) => ({
+                name: bg.billingGroupName,
+                status: bg.status,
+                findingsCount: bg.findings?.length || 0,
+                cliCount: bg.cliCoverage?.length || 0,
+              }))}
               sortingDisabled
               variant="embedded"
               stripedRows
+              loading={!gapData}
             />
           </Container>
         )}
@@ -1303,124 +1286,150 @@ function PartnerDashboard() {
         </Container>
 
         {/* Usage by Account & Service */}
-        {finOps && finOps.accountServiceCosts.length > 0 && (
-          <Table
-            header={
-              <Header
-                variant="h2"
-                counter={`(${finOps.accountServiceCosts.length})`}
-                description="Top spend by account and service (previous month)"
-              >
-                Usage Breakdown
-              </Header>
-            }
-            columnDefinitions={[
-              {
-                id: 'account',
-                header: 'Account',
-                cell: (i) => <Box variant="code">{i.accountId}</Box>,
-              },
-              {
-                id: 'service',
-                header: 'Service',
-                cell: (i) => i.service,
-              },
-              {
-                id: 'amount',
-                header: 'Cost (USD)',
-                cell: (i) => <Box fontWeight="bold">{fmt(i.amount)}</Box>,
-              },
-            ]}
-            items={finOps.accountServiceCosts}
-            sortingDisabled
-            variant="container"
-            stripedRows
-          />
-        )}
+        {gapData &&
+          gapData.billingGroups.some(
+            (bg: any) => bg.serviceBreakdown.length > 0,
+          ) && (
+            <Table
+              header={
+                <Header
+                  variant="h2"
+                  description="Per-customer service costs from Billing Transfer views (previous month)"
+                >
+                  Usage Breakdown
+                </Header>
+              }
+              columnDefinitions={[
+                {
+                  id: 'customer',
+                  header: 'Customer',
+                  cell: (i: any) => <Box fontWeight="bold">{i.customer}</Box>,
+                },
+                {
+                  id: 'recordType',
+                  header: 'Type',
+                  cell: (i: any) => i.recordType,
+                },
+                {
+                  id: 'service',
+                  header: 'Service',
+                  cell: (i: any) => i.service,
+                },
+                {
+                  id: 'amount',
+                  header: 'Cost (USD)',
+                  cell: (i: any) => (
+                    <Box fontWeight="bold">{fmt(i.amount)}</Box>
+                  ),
+                },
+              ]}
+              items={gapData.billingGroups.flatMap((bg: any) =>
+                bg.serviceBreakdown.map((s: any) => ({
+                  customer: bg.billingGroupName,
+                  recordType: s.record_type,
+                  service: s.service,
+                  amount: s.amount,
+                })),
+              )}
+              sortingDisabled
+              variant="container"
+              stripedRows
+              footer={
+                <Box
+                  textAlign="right"
+                  fontWeight="bold"
+                  padding={{ right: 'l' }}
+                >
+                  Total:{' '}
+                  {fmt(
+                    gapData.billingGroups
+                      .flatMap((bg: any) => bg.serviceBreakdown)
+                      .reduce(
+                        (sum: number, s: any) => sum + parseFloat(s.amount),
+                        0,
+                      )
+                      .toFixed(2),
+                  )}
+                </Box>
+              }
+            />
+          )}
 
         {/* Pricing Configuration */}
-        {conductorData && conductorData.pricingPlans.length > 0 && (
-          <Container
-            header={
-              <Header
-                variant="h2"
-                counter={`(${conductorData.pricingPlans.length})`}
-                description="Billing Conductor pricing plans and associated rules"
-              >
-                Pricing Configuration
-              </Header>
-            }
-          >
-            <SpaceBetween size="m">
-              {conductorData.pricingPlans.map((plan) => (
-                <ExpandableSection
-                  key={plan.arn}
-                  variant="container"
-                  headerText={plan.name}
-                  headerDescription={
-                    plan.billingGroups.length > 0
-                      ? `Applied to: ${plan.billingGroups.join(', ')}`
-                      : 'Not assigned to any billing group'
-                  }
-                  headerCounter={`${plan.rules.length} rules`}
-                  defaultExpanded={plan.rules.length > 0}
+        {conductorData &&
+          conductorData.pricingPlans.length > 0 &&
+          transferData && (
+            <Table
+              header={
+                <Header
+                  variant="h2"
+                  description="Which pricing plan applies to each customer and what it means for their Pro Forma view"
                 >
-                  {plan.rules.length > 0 ? (
-                    <Table
-                      columnDefinitions={[
-                        {
-                          id: 'name',
-                          header: 'Rule Name',
-                          cell: (r) => <Box fontWeight="bold">{r.name}</Box>,
-                        },
-                        {
-                          id: 'type',
-                          header: 'Type',
-                          cell: (r) => (
-                            <Badge color={r.type === 'MARKUP' ? 'red' : 'blue'}>
-                              {r.type}
-                            </Badge>
-                          ),
-                        },
-                        {
-                          id: 'scope',
-                          header: 'Scope',
-                          cell: (r) => r.scope,
-                        },
-                        {
-                          id: 'pct',
-                          header: 'Modifier',
-                          cell: (r) => (
-                            <Box fontWeight="bold">
-                              {r.modifier_percentage}%
-                            </Box>
-                          ),
-                        },
-                        {
-                          id: 'service',
-                          header: 'Service',
-                          cell: (r) => r.service,
-                        },
-                      ]}
-                      items={plan.rules}
-                      sortingDisabled
-                      variant="embedded"
-                      stripedRows
-                    />
-                  ) : (
-                    <Box
-                      padding="s"
-                      color="text-body-secondary"
-                      textAlign="center"
-                    >
-                      Base AWS pricing — no custom rules applied
+                  Pricing Configuration
+                </Header>
+              }
+              columnDefinitions={[
+                {
+                  id: 'customer',
+                  header: 'Customer',
+                  cell: (i: any) => <Box fontWeight="bold">{i.customer}</Box>,
+                },
+                {
+                  id: 'plan',
+                  header: 'Pricing Plan',
+                  cell: (i: any) => i.plan,
+                },
+                {
+                  id: 'type',
+                  header: 'Type',
+                  cell: (i: any) => (
+                    <Badge color={i.isManaged ? 'blue' : 'grey'}>
+                      {i.isManaged ? 'AWS Managed' : 'Custom'}
+                    </Badge>
+                  ),
+                },
+                {
+                  id: 'rules',
+                  header: 'Rules',
+                  cell: (i: any) =>
+                    i.rulesCount > 0 ? `${i.rulesCount} rule(s)` : '—',
+                },
+                {
+                  id: 'effect',
+                  header: 'Effect',
+                  cell: (i: any) => (
+                    <Box fontSize="body-s" color="text-body-secondary">
+                      {i.effect}
                     </Box>
-                  )}
-                </ExpandableSection>
-              ))}
-            </SpaceBetween>
-          </Container>
-        )}
+                  ),
+                },
+              ]}
+              items={transferData.transfers.map((t) => {
+                const plan = conductorData.pricingPlans.find((p) =>
+                  p.billingGroups.some((bg) => bg.includes(t.billSourceName)),
+                );
+                const planName = plan?.name || 'BasicPricingPlan';
+                const isManaged =
+                  planName === 'BasicPricingPlan' || planName === 'Passthrough';
+                const effect =
+                  planName === 'Passthrough'
+                    ? 'Customer sees exact billable rates (no exclusions)'
+                    : planName === 'BasicPricingPlan'
+                      ? 'Pro forma at public rates (excludes credits, tax, support)'
+                      : `Custom pricing: ${plan?.rules.length || 0} rule(s) applied`;
+                return {
+                  customer: t.billSourceName,
+                  plan: planName,
+                  isManaged,
+                  rulesCount: plan?.rules.length || 0,
+                  effect,
+                };
+              })}
+              sortingDisabled
+              variant="container"
+              stripedRows
+            />
+          )}
 
         {/* Custom Line Items */}
         {conductorData && conductorData.customLineItems.length > 0 && (

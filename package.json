@@ -22,7 +22,7 @@
     "aws-cdk": "2.1108.0",
     "aws-cdk-lib": "2.241.0",
     "constructs": "10.5.1",
-    "esbuild": "0.27.3",
+    "esbuild": "0.28.1",
     "oidc-client-ts": "3.4.1",
     "react": "19.2.4",
     "react-dom": "19.2.4",

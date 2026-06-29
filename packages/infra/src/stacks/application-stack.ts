@@ -18,6 +18,9 @@ import * as elbv2 from 'aws-cdk-lib/aws-elasticloadbalancingv2';
 import * as logs from 'aws-cdk-lib/aws-logs';
 import * as apigateway from 'aws-cdk-lib/aws-apigateway';
 import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
+import * as lambda from 'aws-cdk-lib/aws-lambda';
+import * as events from 'aws-cdk-lib/aws-events';
+import * as events_targets from 'aws-cdk-lib/aws-events-targets';
 import * as url from 'url';
 import {
   PortalWebsite,
@@ -222,13 +225,12 @@ export class ApplicationStack extends Stack {
           {
             name: 'OffTopic',
             definition:
-              'Questions unrelated to AWS billing, cost management, billing transfers, pricing, or financial operations.',
+              'Questions unrelated to AWS like recipes, sports, entertainment, or personal advice.',
             type: 'DENY',
             examples: [
-              'Write me a poem',
-              'What is the weather today',
-              'Help me write code',
+              'What is the best restaurant nearby',
               'Tell me a joke',
+              'What is the weather today',
             ],
           },
         ],
@@ -267,6 +269,22 @@ export class ApplicationStack extends Stack {
       pointInTimeRecovery: true,
       removalPolicy: RemovalPolicy.RETAIN,
     });
+
+    const passThroughConfigTable = new dynamodb.Table(
+      this,
+      'PassThroughConfig',
+      {
+        tableName: 'billing-portal-passthrough-config',
+        partitionKey: {
+          name: 'billing_group_arn',
+          type: dynamodb.AttributeType.STRING,
+        },
+        billingMode: dynamodb.BillingMode.PAY_PER_REQUEST,
+        encryption: dynamodb.TableEncryption.CUSTOMER_MANAGED,
+        pointInTimeRecovery: true,
+        removalPolicy: RemovalPolicy.RETAIN,
+      },
+    );
 
     // ── ECS Fargate ────────────────────────────────────────────────────────
 
@@ -374,6 +392,7 @@ export class ApplicationStack extends Stack {
 
     // DynamoDB access for account registry
     accountsTable.grantReadWriteData(taskDef.taskRole);
+    passThroughConfigTable.grantReadWriteData(taskDef.taskRole);
 
     // Cross-account assume role for multi-account billing operations
     taskDef.taskRole.addToPrincipalPolicy(
@@ -405,6 +424,7 @@ export class ApplicationStack extends Stack {
         GLUE_CRAWLER_NAME: crawlerName,
         CUR_BUCKET_NAME: curBucket.bucketName,
         ACCOUNTS_TABLE_NAME: accountsTable.tableName,
+        PASSTHROUGH_CONFIG_TABLE_NAME: passThroughConfigTable.tableName,
       },
       portMappings: [{ containerPort: 8000 }],
       healthCheck: {
@@ -525,6 +545,61 @@ export class ApplicationStack extends Stack {
     // Register API URL in runtime config so the frontend can discover it
     const rc = RuntimeConfig.ensure(this);
     rc.set('connection', 'apis', { BillingApi: api.url });
+
+    // ── Nightly CLI Job (Lambda + EventBridge) ─────────────────────────────
+
+    const nightlyJobFn = new lambda.Function(this, 'NightlyCliJob', {
+      runtime: lambda.Runtime.PYTHON_3_12,
+      handler: 'nightly_cli_job.handler',
+      code: lambda.Code.fromAsset(
+        url.fileURLToPath(
+          new URL(
+            '../../../../packages/billing_api/billing_partner_portal_billing_api',
+            import.meta.url,
+          ),
+        ),
+      ),
+      timeout: Duration.minutes(10),
+      memorySize: 256,
+      environment: {
+        DEPLOY_REGION: this.region,
+        PASSTHROUGH_CONFIG_TABLE_NAME: passThroughConfigTable.tableName,
+      },
+    });
+
+    // Least privilege: DynamoDB read-only on config table
+    passThroughConfigTable.grantReadData(nightlyJobFn);
+
+    // Billing + CE permissions (billing APIs require * resources)
+    nightlyJobFn.addToRolePolicy(
+      new iam.PolicyStatement({
+        sid: 'BillingAndCE',
+        actions: [
+          'billing:ListBillingViews',
+          'ce:GetCostAndUsage',
+          'billingconductor:ListCustomLineItems',
+          'billingconductor:CreateCustomLineItem',
+          'billingconductor:DeleteCustomLineItem',
+        ],
+        resources: ['*'],
+      }),
+    );
+
+    // STS for cross-account assume (scoped to specific role name)
+    nightlyJobFn.addToRolePolicy(
+      new iam.PolicyStatement({
+        sid: 'AssumeCustomerRole',
+        actions: ['sts:AssumeRole'],
+        resources: [`arn:aws:iam::*:role/BillingPortalCrossAccountRole`],
+      }),
+    );
+
+    // EventBridge: run at 2 AM UTC daily
+    const nightlyRule = new events.Rule(this, 'NightlyCliSchedule', {
+      schedule: events.Schedule.cron({ hour: '2', minute: '0' }),
+      description: 'Nightly CLI pass-through job at 2 AM UTC',
+    });
+    nightlyRule.addTarget(new events_targets.LambdaFunction(nightlyJobFn));
 
     // ── Frontend ───────────────────────────────────────────────────────────
 

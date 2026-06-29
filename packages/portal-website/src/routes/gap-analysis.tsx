@@ -7,7 +7,6 @@ import {
   Box,
   Table,
   StatusIndicator,
-  Badge,
   Alert,
   ColumnLayout,
   Button,
@@ -16,9 +15,7 @@ import {
   ExpandableSection,
   FormField,
   Input,
-  Select,
   KeyValuePairs,
-  Toggle,
   Tabs,
   Link,
 } from '@cloudscape-design/components';
@@ -48,13 +45,6 @@ interface CliCoverage {
   status: string;
   matchedFinding: string | null;
 }
-interface SuggestedCli {
-  name: string;
-  description: string;
-  billingGroupArn: string;
-  chargeType: string;
-  flatAmount: number;
-}
 interface BillingGroupGap {
   billingGroupName: string;
   billingGroupArn: string;
@@ -66,35 +56,20 @@ interface BillingGroupGap {
   margin: string;
   findings: Finding[];
   cliCoverage: CliCoverage[];
-  suggestedClis: SuggestedCli[];
+  suggestedClis: any[];
   serviceBreakdown: { recordType: string; service: string; amount: string }[];
   accountBreakdown: { accountId: string; recordType: string; amount: string }[];
   status: string;
 }
 
-// Fix panel types
-interface ModifierRow {
+// Fix panel: per RECORD_TYPE row with pass-through config
+interface PassThroughRow {
   recordType: string;
-  serviceCount: number;
   amount: number;
-  modifier: number;
+  passThrough: number;
+  services: { service: string; amount: number; passThrough: number }[];
+  expanded: boolean;
 }
-interface FlatCliRow {
-  name: string;
-  description: string;
-  billingGroupArn: string;
-  billingGroupName: string;
-  chargeType: string;
-  amount: string;
-  recurring: boolean;
-  presentationService: string;
-  computationRule: string;
-}
-
-const chargeTypeOptions = [
-  { label: 'Fee (charge)', value: 'FEE' },
-  { label: 'Credit', value: 'CREDIT' },
-];
 
 function GapAnalysisPage() {
   const { apiFetch } = useApiFetch();
@@ -116,14 +91,11 @@ function GapAnalysisPage() {
   const [applyingCommission, setApplyingCommission] = useState(false);
 
   // Fix panel state
-  const [fixMode, setFixMode] = useState<'hidden' | 'flat' | 'percentage'>(
-    'hidden',
-  );
+  const [fixVisible, setFixVisible] = useState(false);
   const [fixGroups, setFixGroups] = useState<BillingGroupGap[]>([]);
-  const [flatClis, setFlatClis] = useState<FlatCliRow[]>([]);
-  const [modifierData, setModifierData] = useState<
-    Record<string, ModifierRow[]>
-  >({}); // bgName -> rows
+  const [fixConfig, setFixConfig] = useState<Record<string, PassThroughRow[]>>(
+    {},
+  );
 
   const fetchData = useCallback(async () => {
     setLoading(true);
@@ -162,13 +134,7 @@ function GapAnalysisPage() {
             status: c.status,
             matchedFinding: c.matched_finding,
           })),
-          suggestedClis: (bg.suggested_clis || []).map((c: any) => ({
-            name: c.name,
-            description: c.description,
-            billingGroupArn: c.billing_group_arn,
-            chargeType: c.charge_type,
-            flatAmount: c.flat_amount,
-          })),
+          suggestedClis: bg.suggested_clis || [],
           serviceBreakdown: (bg.service_breakdown || []).map((s: any) => ({
             recordType: s.record_type,
             service: s.service,
@@ -204,99 +170,145 @@ function GapAnalysisPage() {
       ? Math.round((bgCovered.length / bgAll.length) * 100)
       : 100;
 
-  // Open fix panel in flat mode
-  const openFlat = (groups: BillingGroupGap[]) => {
+  // Open fix panel — build RECORD_TYPE table from serviceBreakdown
+  const openFix = (groups: BillingGroupGap[]) => {
     setFixGroups(groups);
-    setFlatClis(
-      groups.flatMap((bg) =>
-        bg.suggestedClis.map((c) => ({
-          name: c.name,
-          description: c.description,
-          billingGroupArn: c.billingGroupArn,
-          billingGroupName: bg.billingGroupName,
-          chargeType: c.chargeType,
-          amount: Math.abs(c.flatAmount).toFixed(2),
-          recurring: false,
-          presentationService: 'AWSBillingConductor',
-          computationRule: 'standard',
-        })),
-      ),
-    );
-    setFixMode('flat');
-  };
-
-  // Open fix panel in percentage mode with RECORD_TYPE table
-  const openPercentage = (groups: BillingGroupGap[]) => {
-    setFixGroups(groups);
-    const mData: Record<string, ModifierRow[]> = {};
+    const config: Record<string, PassThroughRow[]> = {};
     for (const bg of groups) {
-      // Build rows from service breakdown grouped by recordType
-      const byType: Record<string, { count: number; total: number }> = {};
+      const byType: Record<
+        string,
+        {
+          total: number;
+          services: { service: string; amount: number; passThrough: number }[];
+        }
+      > = {};
       for (const s of bg.serviceBreakdown) {
+        const amt = parseFloat(s.amount);
         if (!byType[s.recordType])
-          byType[s.recordType] = { count: 0, total: 0 };
-        byType[s.recordType].count++;
-        byType[s.recordType].total += parseFloat(s.amount);
+          byType[s.recordType] = { total: 0, services: [] };
+        byType[s.recordType].total += amt;
+        byType[s.recordType].services.push({
+          service: s.service,
+          amount: amt,
+          passThrough: 100,
+        });
       }
-      // Also add findings that may not be in serviceBreakdown (demo mode)
+      // Add findings not in serviceBreakdown (demo mode)
       for (const f of bg.findings) {
         if (!byType[f.category]) {
           byType[f.category] = {
-            count: f.perService?.length || 1,
             total: Math.abs(parseFloat(f.amount)),
+            services: (f.perService || []).map((s) => ({
+              service: s.service,
+              amount: parseFloat(s.amount),
+              passThrough: 100,
+            })),
           };
+          if (byType[f.category].services.length === 0)
+            byType[f.category].services.push({
+              service: f.category,
+              amount: Math.abs(parseFloat(f.amount)),
+              passThrough: 100,
+            });
         }
       }
-      mData[bg.billingGroupName] = Object.entries(byType).map(([rt, v]) => ({
+      config[bg.billingGroupName] = Object.entries(byType).map(([rt, v]) => ({
         recordType: rt,
-        serviceCount: v.count,
         amount: v.total,
-        modifier: rt === 'Usage' ? 0 : 100,
+        passThrough: rt === 'Usage' ? 0 : 100,
+        services: v.services.map((s) => ({
+          ...s,
+          passThrough: rt === 'Usage' ? 0 : 100,
+        })),
+        expanded: false,
       }));
     }
-    setModifierData(mData);
-    setFixMode('percentage');
+    setFixConfig(config);
+    setFixVisible(true);
   };
 
-  const updateModifier = (
+  // Update pass-through % at RECORD_TYPE level (cascades to services)
+  const updateRowPassThrough = (
     bgName: string,
     recordType: string,
     value: number,
   ) => {
-    setModifierData((prev) => ({
+    setFixConfig((prev) => ({
       ...prev,
       [bgName]: (prev[bgName] || []).map((r) =>
-        r.recordType === recordType ? { ...r, modifier: value } : r,
+        r.recordType === recordType
+          ? {
+              ...r,
+              passThrough: value,
+              services: r.services.map((s) => ({ ...s, passThrough: value })),
+            }
+          : r,
       ),
     }));
   };
 
-  // Submit flat CLIs
-  const submitFlat = async () => {
-    if (flatClis.length === 0) return;
+  // Update pass-through % at service level
+  const updateServicePassThrough = (
+    bgName: string,
+    recordType: string,
+    service: string,
+    value: number,
+  ) => {
+    setFixConfig((prev) => ({
+      ...prev,
+      [bgName]: (prev[bgName] || []).map((r) =>
+        r.recordType === recordType
+          ? {
+              ...r,
+              services: r.services.map((s) =>
+                s.service === service ? { ...s, passThrough: value } : s,
+              ),
+            }
+          : r,
+      ),
+    }));
+  };
+
+  // Toggle expand
+  const toggleExpand = (bgName: string, recordType: string) => {
+    setFixConfig((prev) => ({
+      ...prev,
+      [bgName]: (prev[bgName] || []).map((r) =>
+        r.recordType === recordType ? { ...r, expanded: !r.expanded } : r,
+      ),
+    }));
+  };
+
+  // Create now — creates flat CLIs immediately
+  const handleCreateNow = async () => {
+    const clis: any[] = [];
+    for (const bg of fixGroups) {
+      for (const row of fixConfig[bg.billingGroupName] || []) {
+        for (const svc of row.services) {
+          if (svc.passThrough === 0) continue;
+          const amount = (svc.amount * svc.passThrough) / 100;
+          if (Math.abs(amount) < 0.01) continue;
+          clis.push({
+            name: `${row.recordType}-${svc.service.replace(/\s+/g, '')}-${bg.billingGroupName}`.slice(
+              0,
+              128,
+            ),
+            description: `${row.recordType} pass-through for ${svc.service}`,
+            billing_group_arn: bg.billingGroupArn,
+            charge_type: amount < 0 ? 'CREDIT' : 'FEE',
+            flat_amount: amount,
+            recurring: false,
+          });
+        }
+      }
+    }
+    if (clis.length === 0) return;
     setApplying(true);
     try {
-      const resp = await apiFetch(`/gap-analysis/apply`, {
+      const resp = await apiFetch('/gap-analysis/apply', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          clis: flatClis.map((c) => ({
-            name: c.name,
-            description: c.description,
-            billing_group_arn: c.billingGroupArn,
-            charge_type: c.chargeType,
-            flat_amount:
-              c.chargeType === 'CREDIT'
-                ? -Math.abs(parseFloat(c.amount))
-                : Math.abs(parseFloat(c.amount)),
-            recurring: c.recurring,
-            presentation_service:
-              c.presentationService !== 'AWSBillingConductor'
-                ? c.presentationService
-                : null,
-            itemized: c.computationRule === 'itemized',
-          })),
-        }),
+        body: JSON.stringify({ clis }),
       });
       const result = await resp.json();
       setFlashItems([
@@ -308,7 +320,7 @@ function GapAnalysisPage() {
           id: Date.now().toString(),
         },
       ]);
-      setFixMode('hidden');
+      setFixVisible(false);
       fetchData();
     } catch (e: any) {
       setFlashItems([
@@ -325,45 +337,45 @@ function GapAnalysisPage() {
     }
   };
 
-  // Submit percentage-based (creates flat CLIs with computed amounts)
-  const submitPercentage = async () => {
-    const clis: any[] = [];
-    for (const bg of fixGroups) {
-      const rows = modifierData[bg.billingGroupName] || [];
-      for (const row of rows) {
-        if (row.modifier === 0) continue; // skip absorbed items
-        const computedAmount = (row.amount * row.modifier) / 100;
-        if (Math.abs(computedAmount) < 0.01) continue;
-        clis.push({
-          name: `${row.recordType}-${bg.billingGroupName}`,
-          description: `${row.recordType} pass-through (${row.modifier}%) for ${bg.billingGroupName}`,
-          billing_group_arn: bg.billingGroupArn,
-          charge_type: computedAmount < 0 ? 'CREDIT' : 'FEE',
-          flat_amount: computedAmount,
-          recurring: false,
-        });
-      }
-    }
-    if (clis.length === 0) return;
+  // Save & schedule — saves config for nightly job
+  const handleSaveSchedule = async () => {
+    const configs = fixGroups.map((bg) => ({
+      billing_group_arn: bg.billingGroupArn,
+      billing_group_name: bg.billingGroupName,
+      primary_account_id: bg.primaryAccountId,
+      pass_through: (fixConfig[bg.billingGroupName] || [])
+        .filter((r) => r.passThrough > 0)
+        .map((r) => ({
+          record_type: r.recordType,
+          pass_through_pct: r.passThrough,
+          services: r.services
+            .filter((s) => s.passThrough > 0)
+            .map((s) => ({
+              service: s.service,
+              pass_through_pct: s.passThrough,
+            })),
+        })),
+    }));
     setApplying(true);
     try {
-      const resp = await apiFetch(`/gap-analysis/apply`, {
+      const resp = await apiFetch('/gap-analysis/schedule', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ clis }),
+        body: JSON.stringify({ configs }),
       });
       const result = await resp.json();
       setFlashItems([
         {
-          type: result.failed?.length ? 'warning' : 'success',
-          content: result.message,
+          type: 'success',
+          content:
+            result.message ||
+            'Configuration saved. Nightly job will create CLIs automatically.',
           dismissible: true,
           onDismiss: () => setFlashItems([]),
           id: Date.now().toString(),
         },
       ]);
-      setFixMode('hidden');
-      fetchData();
+      setFixVisible(false);
     } catch (e: any) {
       setFlashItems([
         {
@@ -380,13 +392,6 @@ function GapAnalysisPage() {
   };
 
   // Helpers
-  const classificationBadge = (c: string) =>
-    ({
-      actionable: <Badge color="red">Actionable</Badge>,
-      detected: <Badge color="blue">Detected</Badge>,
-      intentional: <Badge color="green">Intentional</Badge>,
-      informational: <Badge color="grey">Info</Badge>,
-    })[c] || <Badge>{c}</Badge>;
   const statusInd = (s: string) =>
     ({
       covered: <StatusIndicator type="success">Covered</StatusIndicator>,
@@ -475,99 +480,50 @@ function GapAnalysisPage() {
       width: 130,
     },
     {
-      id: 'findings',
-      header: 'Findings',
+      id: 'services',
+      header: 'Services',
       cell: (bg: BillingGroupGap) => {
-        if (
-          bg.findings.length === 0 &&
-          bg.cliCoverage.length === 0 &&
-          bg.serviceBreakdown.length === 0
-        )
+        if (bg.serviceBreakdown.length === 0 && bg.cliCoverage.length === 0)
           return (
             <Box color="text-status-inactive" fontSize="body-s">
               —
             </Box>
           );
+        const sorted = [...bg.serviceBreakdown].sort(
+          (a, b) =>
+            Math.abs(parseFloat(b.amount)) - Math.abs(parseFloat(a.amount)),
+        );
+        const top3 = sorted.slice(0, 3);
+        const remaining = sorted.length - 3;
         return (
-          <ExpandableSection
-            headerText={`${bg.findings.length} finding(s), ${bg.cliCoverage.length} CLI(s)`}
-            variant="footer"
-          >
-            <SpaceBetween size="xxs">
-              {bg.findings.map((f, i) => (
-                <Box key={i} fontSize="body-s">
-                  {classificationBadge(f.classification)}{' '}
-                  <strong>{f.category}</strong> $
-                  {Math.abs(parseFloat(f.amount)).toFixed(2)}
-                  {f.existingCli && (
-                    <span> (CLI: ${f.existingCli.amount})</span>
-                  )}
-                  <Box
-                    color="text-status-inactive"
-                    fontSize="body-s"
-                    margin={{ left: 'l' }}
-                  >
-                    Source: Cost Explorer (RECORD_TYPE: {f.category}) · Account:{' '}
-                    {Object.keys(f.perAccount).join(', ')}
-                  </Box>
-                  {f.perService && f.perService.length > 0 && (
-                    <Box margin={{ left: 'l', top: 'xxs' }}>
-                      {f.perService.map((s, si) => (
-                        <Box
-                          key={si}
-                          fontSize="body-s"
-                          color="text-status-inactive"
-                        >
-                          └ {s.service}: ${s.amount}
-                        </Box>
-                      ))}
-                    </Box>
-                  )}
-                </Box>
-              ))}
-              {bg.cliCoverage.map((c, i) => (
-                <Box
-                  key={`c${i}`}
-                  fontSize="body-s"
-                  color="text-status-inactive"
-                >
-                  CLI: {c.name} = ${c.amount} [{c.status}]
-                </Box>
-              ))}
-              {bg.serviceBreakdown.length > 0 && (
-                <ExpandableSection
-                  headerText={`Service breakdown (${bg.serviceBreakdown.length})`}
-                  variant="footer"
-                >
-                  {bg.serviceBreakdown.map((s, si) => (
-                    <Box
-                      key={si}
-                      fontSize="body-s"
-                      color="text-status-inactive"
-                    >
-                      {s.recordType} › {s.service}: ${s.amount}
-                    </Box>
-                  ))}
-                </ExpandableSection>
-              )}
-              {bg.accountBreakdown.length > 1 && (
-                <ExpandableSection
-                  headerText={`Account breakdown (${new Set(bg.accountBreakdown.map((a) => a.accountId)).size} accounts)`}
-                  variant="footer"
-                >
-                  {bg.accountBreakdown.map((a, ai) => (
-                    <Box
-                      key={ai}
-                      fontSize="body-s"
-                      color="text-status-inactive"
-                    >
-                      {a.accountId} › {a.recordType}: ${a.amount}
-                    </Box>
-                  ))}
-                </ExpandableSection>
-              )}
-            </SpaceBetween>
-          </ExpandableSection>
+          <Box fontSize="body-s">
+            {bg.cliCoverage.length > 0 && (
+              <Box color="text-status-inactive" margin={{ bottom: 'xxs' }}>
+                {bg.cliCoverage.map((c, i) => (
+                  <span key={i}>
+                    {i > 0 && ' · '}
+                    {c.name.replace(/-bg-\d+/g, '')} ${c.amount}
+                  </span>
+                ))}
+              </Box>
+            )}
+            {top3.map((s, i) => (
+              <span key={i}>
+                {i > 0 && ' · '}
+                {s.service.replace('Amazon ', '').replace('AWS ', '')} $
+                {s.amount}
+              </span>
+            ))}
+            {remaining > 0 && (
+              <span>
+                {' '}
+                ·{' '}
+                <Button variant="inline-link" onClick={() => openFix([bg])}>
+                  +{remaining} more
+                </Button>
+              </span>
+            )}
+          </Box>
         );
       },
     },
@@ -576,12 +532,12 @@ function GapAnalysisPage() {
       header: '',
       width: 70,
       cell: (bg: BillingGroupGap) =>
-        bg.suggestedClis.length > 0 || bg.serviceBreakdown.length > 0 ? (
+        bg.serviceBreakdown.length > 0 || bg.suggestedClis.length > 0 ? (
           <Button
             variant="icon"
             iconName="edit"
-            ariaLabel="Fix"
-            onClick={() => openFlat([bg])}
+            ariaLabel="Configure"
+            onClick={() => openFix([bg])}
           />
         ) : null,
     },
@@ -692,8 +648,8 @@ function GapAnalysisPage() {
           <Box variant="p" color="text-body-secondary">
             AWS Billing Conductor excludes support, credits, refunds, tax, and
             discounts from the customer's Pro Forma view. This page detects
-            those using Cost Explorer (RECORD_TYPE dimension) and lets you pass
-            them through via Custom Line Items.
+            those using Cost Explorer (RECORD_TYPE dimension) and lets you
+            configure pass-through via Custom Line Items.
           </Box>
         </ExpandableSection>
 
@@ -712,18 +668,16 @@ function GapAnalysisPage() {
                           <SpaceBetween direction="horizontal" size="xs">
                             <Button
                               disabled={selectedItems.length === 0}
-                              onClick={() => {
-                                openPercentage(selectedItems);
-                              }}
+                              onClick={() => openFix(selectedItems)}
                             >
-                              Apply fixes
+                              Configure selected
                             </Button>
                             <Button
                               variant="primary"
                               disabled={bgActionNeeded.length === 0}
-                              onClick={() => openPercentage(bgActionNeeded)}
+                              onClick={() => openFix(bgActionNeeded)}
                             >
-                              Apply all ({bgActionNeeded.length})
+                              Configure all ({bgActionNeeded.length})
                             </Button>
                           </SpaceBetween>
                         }
@@ -769,9 +723,9 @@ function GapAnalysisPage() {
                         actions={
                           <Button
                             variant="primary"
-                            onClick={() => openPercentage(bgActionNeeded)}
+                            onClick={() => openFix(bgActionNeeded)}
                           >
-                            Apply all
+                            Configure all
                           </Button>
                         }
                       >
@@ -847,7 +801,7 @@ function GapAnalysisPage() {
                           setApplyingCommission(true);
                           try {
                             const r = await (
-                              await apiFetch(`/commission/apply`, {
+                              await apiFetch('/commission/apply', {
                                 method: 'POST',
                                 headers: { 'Content-Type': 'application/json' },
                                 body: JSON.stringify(
@@ -895,309 +849,238 @@ function GapAnalysisPage() {
           ]}
         />
 
-        {/* Inline Fix Panel */}
-        {fixMode !== 'hidden' && (
+        {/* Fix Panel — RECORD_TYPE table with pass-through config */}
+        {fixVisible && (
           <Container
             header={
               <Header
                 variant="h2"
+                description="Configure pass-through per charge type. Creates flat Custom Line Items in Billing Conductor."
                 actions={
                   <SpaceBetween direction="horizontal" size="xs">
-                    <Button variant="link" onClick={() => setFixMode('hidden')}>
+                    <Button variant="link" onClick={() => setFixVisible(false)}>
                       Cancel
+                    </Button>
+                    <Button onClick={handleSaveSchedule} loading={applying}>
+                      Save &amp; schedule
                     </Button>
                     <Button
                       variant="primary"
+                      onClick={handleCreateNow}
                       loading={applying}
-                      onClick={
-                        fixMode === 'flat' ? submitFlat : submitPercentage
-                      }
                     >
-                      Create custom line item(s)
+                      Create now
                     </Button>
                   </SpaceBetween>
                 }
-                description="Allocate costs and discounts by creating custom line items in Billing Conductor"
               >
                 Apply Fixes
               </Header>
             }
           >
             <SpaceBetween size="l">
-              {/* Mode selector - radio options like AWS Console */}
-              <FormField label="Custom line item type">
-                <SpaceBetween direction="horizontal" size="l">
-                  <div
-                    onClick={() => {
-                      setFixMode('flat');
-                      openFlat(fixGroups);
-                    }}
-                    style={{
-                      cursor: 'pointer',
-                      border:
-                        fixMode === 'flat'
-                          ? '2px solid #0972d3'
-                          : '2px solid #e9ebed',
-                      borderRadius: '8px',
-                      minWidth: '300px',
-                      padding: '12px',
-                    }}
-                  >
-                    <SpaceBetween size="xxs">
-                      <Box fontWeight={fixMode === 'flat' ? 'bold' : 'normal'}>
-                        {fixMode === 'flat' ? '◉' : '○'} Flat charge
-                      </Box>
-                      <Box fontSize="body-s" color="text-status-inactive">
-                        Specify a flat amount to credit or charge against the
-                        billing group.
-                      </Box>
-                    </SpaceBetween>
-                  </div>
-                  <div
-                    onClick={() => {
-                      setFixMode('percentage');
-                      openPercentage(fixGroups);
-                    }}
-                    style={{
-                      cursor: 'pointer',
-                      border:
-                        fixMode === 'percentage'
-                          ? '2px solid #0972d3'
-                          : '2px solid #e9ebed',
-                      borderRadius: '8px',
-                      minWidth: '300px',
-                      padding: '12px',
-                    }}
-                  >
-                    <SpaceBetween size="xxs">
-                      <Box
-                        fontWeight={
-                          fixMode === 'percentage' ? 'bold' : 'normal'
-                        }
-                      >
-                        {fixMode === 'percentage' ? '◉' : '○'} Percentage charge
-                      </Box>
-                      <Box fontSize="body-s" color="text-status-inactive">
-                        Configure modifier % per RECORD_TYPE. Creates flat CLIs
-                        with computed amounts.
-                      </Box>
-                    </SpaceBetween>
-                  </div>
-                </SpaceBetween>
-              </FormField>
+              <Alert type="info">
+                <strong>Create now</strong> — creates flat CLIs immediately for
+                the current billing period. <strong>Save &amp; schedule</strong>{' '}
+                — saves this configuration and a nightly job will recreate CLIs
+                with the latest amounts each day.
+              </Alert>
 
-              {/* Flat mode content */}
-              {fixMode === 'flat' && (
-                <SpaceBetween size="m">
-                  <Alert type="info">
-                    Enter exact amounts. These CLIs will appear in the
-                    customer's Pro Forma view.
-                  </Alert>
-                  {flatClis.map((cli, idx) => (
-                    <Container
-                      key={idx}
-                      header={
-                        <Header variant="h3" description={cli.billingGroupName}>
-                          {cli.name}
-                        </Header>
-                      }
-                    >
-                      <ColumnLayout columns={3}>
-                        <FormField label="Name">
-                          <Input
-                            value={cli.name}
-                            onChange={({ detail }) =>
-                              setFlatClis((p) =>
-                                p.map((c, i) =>
-                                  i === idx ? { ...c, name: detail.value } : c,
-                                ),
-                              )
-                            }
-                          />
-                        </FormField>
-                        <FormField label="Type">
-                          <Select
-                            selectedOption={
-                              chargeTypeOptions.find(
-                                (o) => o.value === cli.chargeType,
-                              ) || chargeTypeOptions[0]
-                            }
-                            onChange={({ detail }) =>
-                              setFlatClis((p) =>
-                                p.map((c, i) =>
-                                  i === idx
-                                    ? {
-                                        ...c,
-                                        chargeType:
-                                          detail.selectedOption.value!,
-                                      }
-                                    : c,
-                                ),
-                              )
-                            }
-                            options={chargeTypeOptions}
-                          />
-                        </FormField>
-                        <FormField label="Amount ($)">
-                          <Input
-                            type="number"
-                            value={cli.amount}
-                            onChange={({ detail }) =>
-                              setFlatClis((p) =>
-                                p.map((c, i) =>
-                                  i === idx
-                                    ? { ...c, amount: detail.value }
-                                    : c,
-                                ),
-                              )
-                            }
-                          />
-                        </FormField>
-                      </ColumnLayout>
-                      <Toggle
-                        checked={cli.recurring}
-                        onChange={({ detail }) =>
-                          setFlatClis((p) =>
-                            p.map((c, i) =>
-                              i === idx
-                                ? { ...c, recurring: detail.checked }
-                                : c,
+              {fixGroups.map((bg) => {
+                const rows = fixConfig[bg.billingGroupName] || [];
+                return (
+                  <Container
+                    key={bg.billingGroupName}
+                    header={
+                      <Header
+                        variant="h3"
+                        description={`Account: ${bg.primaryAccountId}`}
+                      >
+                        {bg.billingGroupName}
+                      </Header>
+                    }
+                  >
+                    <SpaceBetween size="s">
+                      <Table
+                        variant="embedded"
+                        items={rows}
+                        columnDefinitions={[
+                          {
+                            id: 'type',
+                            header: 'RECORD_TYPE',
+                            cell: (r: PassThroughRow) => (
+                              <Box fontWeight="bold">{r.recordType}</Box>
                             ),
-                          )
-                        }
-                      >
-                        {cli.recurring ? 'Recurring' : 'This month only'}
-                      </Toggle>
-                    </Container>
-                  ))}
-                  {flatClis.length === 0 && (
-                    <Box textAlign="center" color="text-status-inactive">
-                      No suggested CLIs. Switch to Percentage charge to
-                      configure from RECORD_TYPE breakdown.
-                    </Box>
-                  )}
-                </SpaceBetween>
-              )}
-
-              {/* Percentage mode content - RECORD_TYPE table */}
-              {fixMode === 'percentage' && (
-                <SpaceBetween size="l">
-                  <Alert type="info">
-                    Adjust the pass-through amount per charge type. A flat CLI
-                    will be created with the modified amount. Set 100% to pass
-                    the full amount, 0% to absorb (not pass to customer), or
-                    above 100% to add markup.
-                  </Alert>
-                  {fixGroups.map((bg) => {
-                    const rows = modifierData[bg.billingGroupName] || [];
-                    return (
-                      <Container
-                        key={bg.billingGroupName}
-                        header={
-                          <Header
-                            variant="h3"
-                            description={`Account: ${bg.primaryAccountId}`}
-                          >
-                            {bg.billingGroupName}
-                          </Header>
-                        }
-                      >
-                        <SpaceBetween size="s">
-                          <Table
-                            variant="embedded"
-                            items={rows}
-                            columnDefinitions={[
-                              {
-                                id: 'type',
-                                header: 'RECORD_TYPE',
-                                cell: (r: ModifierRow) => (
-                                  <Box fontWeight="bold">{r.recordType}</Box>
-                                ),
-                                width: 200,
-                              },
-                              {
-                                id: 'amount',
-                                header: 'Amount',
-                                cell: (r: ModifierRow) => (
-                                  <Box
-                                    color={
-                                      r.amount < 0
+                            width: 180,
+                          },
+                          {
+                            id: 'amount',
+                            header: 'Amount',
+                            cell: (r: PassThroughRow) => (
+                              <Box
+                                color={
+                                  r.amount < 0 ? 'text-status-error' : undefined
+                                }
+                              >
+                                ${r.amount.toFixed(2)}
+                              </Box>
+                            ),
+                            width: 120,
+                          },
+                          {
+                            id: 'pct',
+                            header: 'Pass-through (%)',
+                            cell: (r: PassThroughRow) => (
+                              <Input
+                                type="number"
+                                value={String(r.passThrough)}
+                                onChange={({ detail }) =>
+                                  updateRowPassThrough(
+                                    bg.billingGroupName,
+                                    r.recordType,
+                                    parseInt(detail.value) || 0,
+                                  )
+                                }
+                              />
+                            ),
+                            width: 130,
+                          },
+                          {
+                            id: 'modified',
+                            header: 'CLI Amount',
+                            cell: (r: PassThroughRow) => {
+                              const v = (r.amount * r.passThrough) / 100;
+                              return (
+                                <Box
+                                  fontWeight="bold"
+                                  color={
+                                    r.passThrough === 0
+                                      ? 'text-status-inactive'
+                                      : v < 0
                                         ? 'text-status-error'
                                         : undefined
-                                    }
-                                  >
-                                    ${r.amount.toFixed(2)}
-                                  </Box>
-                                ),
-                                width: 120,
-                              },
-                              {
-                                id: 'mod',
-                                header: 'Modifier (%)',
-                                cell: (r: ModifierRow) => (
-                                  <Input
-                                    type="number"
-                                    value={String(r.modifier)}
-                                    onChange={({ detail }) =>
-                                      updateModifier(
-                                        bg.billingGroupName,
-                                        r.recordType,
-                                        parseInt(detail.value) || 0,
-                                      )
-                                    }
-                                  />
-                                ),
-                                width: 120,
-                              },
-                              {
-                                id: 'result',
-                                header: 'Modified Amount',
-                                cell: (r: ModifierRow) => {
-                                  const v = (r.amount * r.modifier) / 100;
-                                  return (
+                                  }
+                                >
+                                  {r.passThrough === 0
+                                    ? 'Absorbed'
+                                    : `$${v.toFixed(2)}`}
+                                </Box>
+                              );
+                            },
+                            width: 120,
+                          },
+                          {
+                            id: 'expand',
+                            header: '',
+                            width: 50,
+                            cell: (r: PassThroughRow) =>
+                              r.services.length > 0 ? (
+                                <Button
+                                  variant="icon"
+                                  iconName={
+                                    r.expanded ? 'angle-down' : 'angle-right'
+                                  }
+                                  ariaLabel="Expand"
+                                  onClick={() =>
+                                    toggleExpand(
+                                      bg.billingGroupName,
+                                      r.recordType,
+                                    )
+                                  }
+                                />
+                              ) : null,
+                          },
+                        ]}
+                      />
+                      {/* Expanded service breakdown */}
+                      {rows
+                        .filter((r) => r.expanded)
+                        .map((r) => (
+                          <Container
+                            key={r.recordType}
+                            header={
+                              <Header variant="h3">
+                                {r.recordType} — Service Breakdown
+                              </Header>
+                            }
+                          >
+                            <Table
+                              variant="embedded"
+                              items={r.services}
+                              columnDefinitions={[
+                                {
+                                  id: 'service',
+                                  header: 'Service',
+                                  cell: (s: any) => s.service,
+                                  width: 250,
+                                },
+                                {
+                                  id: 'cost',
+                                  header: 'Amount',
+                                  cell: (s: any) => (
                                     <Box
-                                      fontWeight="bold"
                                       color={
-                                        v < 0
+                                        s.amount < 0
                                           ? 'text-status-error'
-                                          : r.modifier === 0
-                                            ? 'text-status-inactive'
-                                            : undefined
+                                          : undefined
                                       }
                                     >
-                                      {r.modifier === 0
-                                        ? 'Absorbed'
-                                        : `$${v.toFixed(2)}`}
+                                      ${s.amount.toFixed(2)}
                                     </Box>
-                                  );
+                                  ),
+                                  width: 120,
                                 },
-                                width: 140,
-                              },
-                            ]}
-                          />
-                        </SpaceBetween>
-                      </Container>
-                    );
-                  })}
-                  <Box float="right">
-                    <SpaceBetween direction="horizontal" size="xs">
-                      <Button
-                        variant="link"
-                        onClick={() => setFixMode('hidden')}
-                      >
-                        Cancel
-                      </Button>
-                      <Button
-                        variant="primary"
-                        loading={applying}
-                        onClick={submitPercentage}
-                      >
-                        Create custom line item(s)
-                      </Button>
+                                {
+                                  id: 'pct',
+                                  header: 'Pass-through (%)',
+                                  cell: (s: any) => (
+                                    <Input
+                                      type="number"
+                                      value={String(s.passThrough)}
+                                      onChange={({ detail }) =>
+                                        updateServicePassThrough(
+                                          bg.billingGroupName,
+                                          r.recordType,
+                                          s.service,
+                                          parseInt(detail.value) || 0,
+                                        )
+                                      }
+                                    />
+                                  ),
+                                  width: 130,
+                                },
+                                {
+                                  id: 'modified',
+                                  header: 'CLI Amount',
+                                  cell: (s: any) => {
+                                    const v = (s.amount * s.passThrough) / 100;
+                                    return (
+                                      <Box
+                                        fontWeight="bold"
+                                        color={
+                                          s.passThrough === 0
+                                            ? 'text-status-inactive'
+                                            : v < 0
+                                              ? 'text-status-error'
+                                              : undefined
+                                        }
+                                      >
+                                        {s.passThrough === 0
+                                          ? 'Absorbed'
+                                          : `$${v.toFixed(2)}`}
+                                      </Box>
+                                    );
+                                  },
+                                  width: 120,
+                                },
+                              ]}
+                            />
+                          </Container>
+                        ))}
                     </SpaceBetween>
-                  </Box>
-                </SpaceBetween>
-              )}
+                  </Container>
+                );
+              })}
             </SpaceBetween>
           </Container>
         )}

@@ -243,7 +243,55 @@ This deploys all infrastructure with proper IAM roles and permissions:
 | **DynamoDB table** | Multi-account registry (stores registered bill-receiver account metadata) |
 | **IAM roles** | Fargate task role (billing, cost explorer, Athena, Bedrock, S3, Glue, DynamoDB), Crawler role (S3 read, Glue, KMS, CloudWatch) |
 
-#### Step 6: Create Users
+#### Step 6: Register Bill-Receiver Accounts (Multi-Account Setup)
+
+The portal uses a DynamoDB table (`billing-portal-accounts`) to track which AWS accounts it can manage. You must register each account — including the portal account itself.
+
+**6a. Register the portal account (local credentials, no cross-account role needed):**
+
+```bash
+aws dynamodb put-item --table-name billing-portal-accounts --region us-east-1 --item '{
+  "account_id": {"S": "<PORTAL_ACCOUNT_ID>"},
+  "account_name": {"S": "Portal Account"},
+  "role_arn": {"S": ""},
+  "external_id": {"S": "billing-portal-cross-account"},
+  "region": {"S": "us-east-1"},
+  "status": {"S": "active"}
+}'
+```
+
+**6b. Deploy the cross-account role in each additional bill-receiver account:**
+
+Either upload `docs/cross-account-role.yaml` via the AWS Management Console → CloudFormation → Create Stack, or run from the CLI:
+
+```bash
+aws cloudformation deploy \
+  --template-file docs/cross-account-role.yaml \
+  --stack-name billing-portal-cross-account \
+  --parameter-overrides PortalAccountId=<PORTAL_ACCOUNT_ID> \
+  --capabilities CAPABILITY_NAMED_IAM \
+  --profile <TARGET_ACCOUNT_PROFILE> \
+  --region us-east-1
+```
+
+**6c. Register the target account in DynamoDB:**
+
+```bash
+aws dynamodb put-item --table-name billing-portal-accounts --region us-east-1 --item '{
+  "account_id": {"S": "<TARGET_ACCOUNT_ID>"},
+  "account_name": {"S": "My Bill-Receiver Account"},
+  "role_arn": {"S": "arn:aws:iam::<TARGET_ACCOUNT_ID>:role/BillingPortalCrossAccountRole"},
+  "external_id": {"S": "billing-portal-cross-account"},
+  "region": {"S": "us-east-1"},
+  "status": {"S": "active"}
+}'
+```
+
+Repeat steps 6b and 6c for each additional bill-receiver account. You can also register accounts from the portal UI after deployment.
+
+> **Important:** Attribute names and values must have no leading/trailing spaces. The DynamoDB partition key is `account_id` (String).
+
+#### Step 7: Create Users
 
 Users are managed via Cognito (self-signup is disabled for security):
 
@@ -257,7 +305,7 @@ aws cognito-idp admin-create-user \
 
 Then sign in at the CloudFront URL from the deploy output and set a permanent password.
 
-#### Step 7: Create CUR Exports and Run Crawler
+#### Step 8: Create CUR Exports and Run Crawler
 
 All done from the portal UI — no console or CLI needed:
 

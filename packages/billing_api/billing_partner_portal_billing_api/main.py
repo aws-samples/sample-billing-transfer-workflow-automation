@@ -1397,6 +1397,95 @@ async def apply_clis(request: Request, input: ApplyAllClisInput) -> ApplyAllClis
     return await _run_with_context(_account_from_request(request), _apply_all_clis, input)
 
 
+# ── Pass-Through Config (Save & Schedule) ───────────────────────────────────
+
+PASSTHROUGH_TABLE_NAME = os.environ.get("PASSTHROUGH_CONFIG_TABLE_NAME", "billing-portal-passthrough-config")
+
+
+class PassThroughServiceConfig(BaseModel):
+    service: str
+    pass_through_pct: int
+
+
+class PassThroughRecordConfig(BaseModel):
+    record_type: str
+    pass_through_pct: int
+    services: list[PassThroughServiceConfig] = []
+
+
+class PassThroughGroupConfig(BaseModel):
+    billing_group_arn: str
+    billing_group_name: str
+    primary_account_id: str
+    pass_through: list[PassThroughRecordConfig]
+
+
+class ScheduleInput(BaseModel):
+    configs: list[PassThroughGroupConfig]
+
+
+class ScheduleResult(BaseModel):
+    message: str
+    saved: int
+
+
+def _get_passthrough_table():
+    """Use local session for DynamoDB (table is in portal account)."""
+    profile = os.environ.get("AWS_PROFILE", None)
+    region = os.environ.get("AWS_REGION", "us-east-1")
+    session = boto3.Session(profile_name=profile, region_name=region)
+    return session.resource("dynamodb").Table(PASSTHROUGH_TABLE_NAME)
+
+
+def _save_passthrough_config(input: ScheduleInput) -> ScheduleResult:
+    table = _get_passthrough_table()
+    saved = 0
+    for cfg in input.configs:
+        table.put_item(
+            Item={
+                "billing_group_arn": cfg.billing_group_arn,
+                "billing_group_name": cfg.billing_group_name,
+                "primary_account_id": cfg.primary_account_id,
+                "pass_through": [
+                    {
+                        "record_type": r.record_type,
+                        "pass_through_pct": r.pass_through_pct,
+                        "services": [
+                            {"service": s.service, "pass_through_pct": s.pass_through_pct} for s in r.services
+                        ],
+                    }
+                    for r in cfg.pass_through
+                ],
+                "updated_at": datetime.now().isoformat(),
+            }
+        )
+        saved += 1
+    return ScheduleResult(
+        message=f"Saved configuration for {saved} billing group(s). Nightly job will create CLIs automatically.",
+        saved=saved,
+    )
+
+
+@app.post("/gap-analysis/schedule")
+@tracer.capture_method
+async def schedule_passthrough(request: Request, input: ScheduleInput) -> ScheduleResult:
+    """Save pass-through configuration for nightly CLI creation."""
+    return await _run_with_context(_account_from_request(request), _save_passthrough_config, input)
+
+
+@app.get("/gap-analysis/schedule")
+@tracer.capture_method
+async def get_passthrough_configs(request: Request):
+    """Get all saved pass-through configurations."""
+
+    def _fetch():
+        table = _get_passthrough_table()
+        resp = table.scan()
+        return resp.get("Items", [])
+
+    return await _run_with_context(_account_from_request(request), _fetch)
+
+
 # ── Reseller Commission ─────────────────────────────────────────────────────
 
 

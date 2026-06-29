@@ -1034,9 +1034,11 @@ function PartnerDashboard() {
                         value: `${((datum.value / pieData.reduce((a, b) => a + b.value, 0)) * 100).toFixed(1)}%`,
                       },
                     ]}
-                    segmentDescription={(datum) => `$${datum.value.toFixed(2)}`}
                     size="large"
                     hideFilter
+                    hideLegend
+                    hideTitles
+                    hideDescriptions
                   />
                 ) : (
                   <Box

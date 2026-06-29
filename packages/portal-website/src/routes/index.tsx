@@ -10,7 +10,6 @@ import {
   StatusIndicator,
   BarChart,
   PieChart,
-  Grid,
   Link,
   KeyValuePairs,
 } from '@cloudscape-design/components';
@@ -271,85 +270,107 @@ function HomePage() {
         </Container>
 
         {/* ── Tier 2: Charts ── */}
-        <Grid gridDefinition={[{ colspan: 8 }, { colspan: 4 }]}>
-          <Container
-            header={
-              <Header
-                variant="h2"
-                description="Unblended cost by billing period"
-              >
-                Monthly cost trend
-              </Header>
-            }
-          >
-            {monthlyCosts.length > 0 ? (
-              <BarChart
-                series={[
-                  {
-                    title: 'Cost (USD)',
-                    type: 'bar',
-                    data: monthlyCosts.map((c) => ({
-                      x: c.period,
-                      y: parseFloat(c.amount),
-                    })),
-                  },
-                ]}
-                xDomain={monthlyCosts.map((c) => c.period)}
-                yTitle="Cost (USD)"
-                xTitle=""
-                height={300}
-                hideFilter
-                hideLegend
-                yScaleType="linear"
-                statusType={loading ? 'loading' : 'finished'}
-              />
-            ) : (
-              <Box padding="l" textAlign="center" color="text-body-secondary">
-                {loading ? (
-                  <Skeleton width="w-48" height="h-5" />
-                ) : (
-                  'No cost data available'
-                )}
-              </Box>
-            )}
-          </Container>
+        <div style={{ display: 'flex', gap: '20px', alignItems: 'stretch' }}>
+          <div style={{ flex: 2 }}>
+            <Container
+              header={
+                <Header
+                  variant="h2"
+                  description="Unblended cost by billing period"
+                >
+                  Monthly cost trend
+                </Header>
+              }
+            >
+              {monthlyCosts.length > 0 ? (
+                <BarChart
+                  series={[
+                    {
+                      title: 'Cost (USD)',
+                      type: 'bar',
+                      data: monthlyCosts.map((c) => ({
+                        x: c.period,
+                        y: parseFloat(c.amount),
+                      })),
+                    },
+                  ]}
+                  xDomain={monthlyCosts.map((c) => c.period)}
+                  yTitle="Cost (USD)"
+                  xTitle=""
+                  height={300}
+                  hideFilter
+                  hideLegend
+                  yScaleType="linear"
+                  statusType={loading ? 'loading' : 'finished'}
+                />
+              ) : (
+                <Box padding="l" textAlign="center" color="text-body-secondary">
+                  {loading ? (
+                    <Skeleton width="w-48" height="h-5" />
+                  ) : (
+                    'No cost data available'
+                  )}
+                </Box>
+              )}
+            </Container>
+          </div>
 
-          <Container
-            header={
-              <Header variant="h2" description="Current billing period">
-                Spend by service
-              </Header>
-            }
-          >
-            {pieData.length > 0 ? (
-              <PieChart
-                data={pieData}
-                detailPopoverContent={(datum) => [
-                  { key: 'Cost', value: fmt(datum.value) },
-                  {
-                    key: 'Share',
-                    value: `${((datum.value / pieData.reduce((a, b) => a + b.value, 0)) * 100).toFixed(1)}%`,
-                  },
-                ]}
-                segmentDescription={(datum) => fmt(datum.value)}
-                size="medium"
-                hideFilter
-                variant="donut"
-                innerMetricDescription="total"
-                innerMetricValue={fmt(pieData.reduce((a, b) => a + b.value, 0))}
-                statusType={loading ? 'loading' : 'finished'}
-              />
-            ) : (
-              <Box padding="l" textAlign="center" color="text-body-secondary">
-                {loading ? (
-                  <Skeleton width="w-48" height="h-5" />
-                ) : (
-                  'No service data available'
-                )}
-              </Box>
-            )}
-          </Container>
-        </Grid>
+          <div style={{ flex: 1 }}>
+            <Container
+              fitHeight
+              header={
+                <Header variant="h2" description="Current billing period">
+                  Spend by service
+                </Header>
+              }
+            >
+              {pieData.length > 0 ? (
+                <SpaceBetween size="m">
+                  <PieChart
+                    data={pieData}
+                    detailPopoverContent={(datum) => [
+                      { key: 'Cost', value: fmt(datum.value) },
+                      {
+                        key: 'Share',
+                        value: `${((datum.value / pieData.reduce((a, b) => a + b.value, 0)) * 100).toFixed(1)}%`,
+                      },
+                    ]}
+                    size="large"
+                    hideFilter
+                    hideLegend
+                    hideTitles
+                    hideDescriptions
+                    variant="donut"
+                    fitHeight
+                    innerMetricDescription="total"
+                    innerMetricValue={fmt(
+                      pieData.reduce((a, b) => a + b.value, 0),
+                    )}
+                    statusType={loading ? 'loading' : 'finished'}
+                  />
+                  <Box fontSize="body-s" color="text-body-secondary">
+                    <Box fontWeight="bold" margin={{ bottom: 'xxs' }}>
+                      Top services
+                    </Box>
+                    {pieData.slice(0, 3).map((d, i) => (
+                      <Box key={i}>
+                        {d.title} — {fmt(d.value)}
+                      </Box>
+                    ))}
+                  </Box>
+                </SpaceBetween>
+              ) : (
+                <Box padding="l" textAlign="center" color="text-body-secondary">
+                  {loading ? (
+                    <Skeleton width="w-48" height="h-5" />
+                  ) : (
+                    'No service data available'
+                  )}
+                </Box>
+              )}
+            </Container>
+          </div>
+        </div>
 
         {/* ── Tier 3: Billing group margin ── */}
         <Container

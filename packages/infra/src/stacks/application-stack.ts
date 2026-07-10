@@ -425,6 +425,7 @@ export class ApplicationStack extends Stack {
         CUR_BUCKET_NAME: curBucket.bucketName,
         ACCOUNTS_TABLE_NAME: accountsTable.tableName,
         PASSTHROUGH_CONFIG_TABLE_NAME: passThroughConfigTable.tableName,
+        ORIGIN_VERIFY_SECRET: 'billing-portal-apigw-secret-2024',
       },
       portMappings: [{ containerPort: 8000 }],
       healthCheck: {
@@ -524,6 +525,8 @@ export class ApplicationStack extends Stack {
         options: {
           requestParameters: {
             'integration.request.path.proxy': 'method.request.path.proxy',
+            'integration.request.header.X-Origin-Verify':
+              "'billing-portal-apigw-secret-2024'",
           },
         },
       },

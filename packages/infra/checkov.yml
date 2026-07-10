@@ -11,10 +11,10 @@ skip-check:
   - CKV_AWS_109 # Permissions management — needed for Glue crawler role
   - CKV_AWS_110 # Privilege escalation — false positive on billing service roles
   - CKV_AWS_111 # Write access without constraints — billing APIs need write to S3/Athena
-  # ALB serves HTTP only — HTTPS terminates at API Gateway/CloudFront
+  # ALB serves HTTP only — HTTPS terminates at API Gateway/CloudFront; backend protected by origin verify header
   - CKV_AWS_2   # ALB HTTPS — API Gateway handles TLS termination
   - CKV_AWS_103 # TLS v1.2 on ALB — API Gateway enforces TLS
-  - CKV_AWS_260 # Security group port 80 — ALB is backend for API Gateway
+  - CKV_AWS_260 # Security group port 80 — ALB is backend for API Gateway (origin-verify protected)
   - CKV_AWS_131 # ALB drop HTTP headers — already configured via dropInvalidHeaderFields
   # API Gateway
   - CKV_AWS_120 # API Gateway caching — not needed for this use case

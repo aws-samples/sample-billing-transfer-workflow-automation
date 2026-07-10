@@ -13,7 +13,6 @@ import {
   Flashbar,
   ProgressBar,
   ExpandableSection,
-  FormField,
   Input,
   KeyValuePairs,
   Tabs,
@@ -84,11 +83,6 @@ function GapAnalysisPage() {
   const [flashItems, setFlashItems] = useState<any[]>([]);
   const [selectedItems, setSelectedItems] = useState<BillingGroupGap[]>([]);
   const [demoMode, setDemoMode] = useState(false);
-  const [commissionRate, setCommissionRate] = useState({
-    label: '10%',
-    value: '10',
-  });
-  const [applyingCommission, setApplyingCommission] = useState(false);
 
   // Fix panel state
   const [fixVisible, setFixVisible] = useState(false);
@@ -738,113 +732,6 @@ function GapAnalysisPage() {
                     columnDefinitions={columnDefs}
                   />
                 ),
-            },
-            {
-              id: 'commission',
-              label: 'Commission',
-              content: (
-                <Container
-                  header={
-                    <Header
-                      variant="h2"
-                      description="Creates a recurring percentage-based FEE CLI."
-                    >
-                      Reseller Commission
-                    </Header>
-                  }
-                >
-                  <ColumnLayout columns={3}>
-                    <FormField label="Rate (%)">
-                      <SpaceBetween size="xs">
-                        <Input
-                          type="number"
-                          value={commissionRate.value}
-                          onChange={({ detail }) =>
-                            setCommissionRate({
-                              label: `${detail.value}%`,
-                              value: detail.value,
-                            })
-                          }
-                        />
-                        <SpaceBetween direction="horizontal" size="xxs">
-                          {['5', '10', '15', '20'].map((v) => (
-                            <Button
-                              key={v}
-                              variant={
-                                commissionRate.value === v
-                                  ? 'primary'
-                                  : 'normal'
-                              }
-                              onClick={() =>
-                                setCommissionRate({ label: `${v}%`, value: v })
-                              }
-                            >
-                              {v}%
-                            </Button>
-                          ))}
-                        </SpaceBetween>
-                      </SpaceBetween>
-                    </FormField>
-                    <FormField label="Selected">
-                      {selectedItems.length > 0
-                        ? selectedItems
-                            .map((bg) => bg.billingGroupName)
-                            .join(', ')
-                        : 'Select from Overview'}
-                    </FormField>
-                    <FormField label="&nbsp;">
-                      <Button
-                        variant="primary"
-                        loading={applyingCommission}
-                        disabled={selectedItems.length === 0}
-                        onClick={async () => {
-                          setApplyingCommission(true);
-                          try {
-                            const r = await (
-                              await apiFetch('/commission/apply', {
-                                method: 'POST',
-                                headers: { 'Content-Type': 'application/json' },
-                                body: JSON.stringify(
-                                  selectedItems.map((bg) => ({
-                                    billing_group_arn: bg.billingGroupArn,
-                                    billing_group_name: bg.billingGroupName,
-                                    percentage: parseFloat(
-                                      commissionRate.value,
-                                    ),
-                                  })),
-                                ),
-                              })
-                            ).json();
-                            setFlashItems([
-                              {
-                                type: r.failed?.length ? 'warning' : 'success',
-                                content: r.message,
-                                dismissible: true,
-                                onDismiss: () => setFlashItems([]),
-                                id: Date.now().toString(),
-                              },
-                            ]);
-                          } catch (e: any) {
-                            setFlashItems([
-                              {
-                                type: 'error',
-                                content: e.message,
-                                dismissible: true,
-                                onDismiss: () => setFlashItems([]),
-                                id: Date.now().toString(),
-                              },
-                            ]);
-                          } finally {
-                            setApplyingCommission(false);
-                          }
-                        }}
-                      >
-                        Apply {commissionRate.value}%
-                      </Button>
-                    </FormField>
-                  </ColumnLayout>
-                </Container>
-              ),
             },
           ]}
         />

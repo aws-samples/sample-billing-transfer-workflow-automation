@@ -105,6 +105,27 @@ async def cors_middleware(request: Request, call_next):
 app.add_middleware(ExceptionMiddleware, handlers=app.exception_handlers)
 
 
+# ── Origin verification: reject requests not routed through API Gateway ─────
+ORIGIN_VERIFY_SECRET = os.environ.get("ORIGIN_VERIFY_SECRET", "")
+# Paths that skip origin verification (health checks from ALB)
+_SKIP_VERIFY_PATHS = {"/echo", "/openapi.json", "/docs", "/redoc"}
+
+
+@app.middleware("http")
+async def origin_verify_middleware(request: Request, call_next):
+    """Block requests that bypass API Gateway by checking a shared secret header."""
+    if ORIGIN_VERIFY_SECRET:
+        path = request.url.path.split("?")[0]
+        if request.method != "OPTIONS" and path not in _SKIP_VERIFY_PATHS:
+            header_value = request.headers.get("x-origin-verify", "")
+            if header_value != ORIGIN_VERIFY_SECRET:
+                return JSONResponse(
+                    status_code=403,
+                    content={"detail": "Forbidden: direct access not allowed"},
+                )
+    return await call_next(request)
+
+
 @app.exception_handler(Exception)
 async def unhandled_exception_handler(request: Request, err):
     logger.exception("Unhandled exception")

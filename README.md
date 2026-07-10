@@ -139,7 +139,7 @@ Executive overview with KPIs (current month spend, pro forma revenue, margin, ac
 
 **Margin Analysis** — Automated detection of support charges and credits in My View that aren't modeled in Showback. Coverage progress bar, per-billing-group gap details, and one-click fix with a review modal where the distributor can adjust names, descriptions, types, and amounts before creating Custom Line Items. Demo mode available.
 
-**Reseller Commission** — Apply a standard percentage-based commission (5–25%) to selected billing groups. Creates a recurring FEE Custom Line Item in Billing Conductor using percentage-based pricing. Select billing groups from the table, pick a rate, and apply in one click.
+**Reseller Commission** — Apply a standard percentage-based commission (5–25%) to selected billing groups via the API. Creates a recurring FEE Custom Line Item in Billing Conductor using percentage-based pricing (`POST /commission/apply`).
 
 ### CUR Export Manager (`/cur-manager`)
 
@@ -233,7 +233,7 @@ This deploys all infrastructure with proper IAM roles and permissions:
 | Resource | Purpose |
 |----------|---------|
 | **VPC + ECS Fargate** | FastAPI backend container with MCP subprocess support |
-| **Application Load Balancer** | Routes traffic to Fargate |
+| **Application Load Balancer** | Routes traffic to Fargate (origin-verify header blocks direct access) |
 | **API Gateway + Cognito** | HTTPS endpoint with user authentication |
 | **CloudFront + S3** | React frontend hosting (SPA) |
 | **Bedrock Guardrail** | Content filtering for the billing assistant |
@@ -487,6 +487,20 @@ pnpm nx run billing_partner_portal.billing_api:serve
 - [IAM Roles & Policies](docs/IAM_ROLES_AND_POLICIES.md)
 - [CUR Export Manager Technical Docs](docs/CUR_EXPORT_MANAGER.md)
 - [AWS Billing Transfer Documentation](https://docs.aws.amazon.com/awsaccountbilling/latest/aboutv2/orgs_transfer_billing.html)
+
+## Security Architecture
+
+The application enforces authentication at multiple layers:
+
+1. **API Gateway + Cognito Authorizer** — All API requests require a valid JWT token from the Cognito User Pool. Unauthenticated requests are rejected with 401 before reaching the backend.
+
+2. **Origin-Verify Header** — API Gateway injects a shared secret header (`X-Origin-Verify`) on every request it forwards to the ALB. The FastAPI middleware rejects any request missing this header with 403, preventing direct ALB access that would bypass authentication.
+
+3. **WAF on CloudFront** — AWS WAF WebACL protects the frontend distribution with managed rule groups (Log4j, common exploits).
+
+4. **CORS** — Configured at the API Gateway level. The backend validates origins when `ALLOWED_ORIGINS` is set.
+
+5. **Input Validation** — Pydantic models validate all request bodies. Athena queries use parameterized execution. Chat input is filtered through Bedrock Guardrails.
 
 ## Production Recommendations
 

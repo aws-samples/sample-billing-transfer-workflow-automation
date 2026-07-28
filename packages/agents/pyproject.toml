@@ -41,7 +41,7 @@ readme = "README.md"
 dependencies = [
   "aws-lambda-powertools==3.25.0",
   "aws-opentelemetry-distro==0.15.0",
-  "bedrock-agentcore==0.1.7",
+  "bedrock-agentcore==1.18.1",
   "fastapi==0.135.1",
   "boto3==1.42.63",
   "mcp==1.26.0",
